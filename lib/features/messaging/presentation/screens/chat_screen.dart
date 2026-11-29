@@ -176,10 +176,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (sendAsAdministrator) {
         // The administrator path is server-owned. It is the only way an
         // administrator message can receive the verified Admin badge.
+        //
+        // The thread which is open is named with the request, so the answer
+        // lands in the thread of the account which asked for help. Every
+        // administrator of the platform answers in the same thread.
         await repository.sendAdminMessage(
           userId: receiverId,
           content: text,
           requestId: _adminRequestTracker.requestIdFor(text, scope: receiverId),
+          conversationId: widget.conversationId,
         );
         // The operation is now resolved. Releasing its key lets the admin
         // deliberately send the same text again while preserving the key of

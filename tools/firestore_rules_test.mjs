@@ -59,6 +59,9 @@ const TOKENS = {
   bootstrapRoleClaimed: tenantToken('student-bootstrap-role-claimed', 'student', '+919876500007'),
   owner: tenantToken('owner1', 'owner', '+919876500008'),
   admin: jwt({ sub: 'admin1', user_id: 'admin1', role: 'admin', admin: true }),
+  // A second live administrator: the support team answers as a team, so
+  // every administrator may read every support channel.
+  admin2: jwt({ sub: 'admin2', user_id: 'admin2', role: 'admin', admin: true }),
   // A stale/forged admin claim without a live admin profile must not work.
   fakeAdmin: jwt({ sub: 'fakeAdmin1', user_id: 'fakeAdmin1', role: 'student', admin: true }),
   stranger: tenantToken('someoneelse', 'student', '+919876500009'),
@@ -308,6 +311,7 @@ async function seed() {
   await seedUser('student2');
   await seedUser('owner1', { role: 'owner' });
   await seedUser('admin1', { role: 'admin', phoneVerified: false });
+  await seedUser('admin2', { role: 'admin', phoneVerified: false });
   await seedUser('fakeAdmin1');
   await seedUser('someoneelse');
   await seedUser('pending1', { registrationCompleted: false });
@@ -697,14 +701,27 @@ function lintOptionalClaims(file) {
   return problems;
 }
 
-async function filteredList(token, collection, field, value, orderBy = 'createdAt') {
+/**
+ * A filtered list, the way the client reads a collection.
+ *
+ * The [op] is `EQUAL` for a plain field and `ARRAY_CONTAINS` for the
+ * participant list of a conversation.
+ */
+async function filteredList(
+  token,
+  collection,
+  field,
+  value,
+  orderBy = 'createdAt',
+  op = 'EQUAL',
+) {
   const body = {
     structuredQuery: {
       from: [{ collectionId: collection }],
       where: {
         fieldFilter: {
           field: { fieldPath: field },
-          op: 'EQUAL',
+          op,
           value: string(value),
         },
       },
@@ -2189,6 +2206,47 @@ async function main() {
     await call(TOKENS.student, 'GET', '/conversations/conv1'),
     true,
   );
+  // The "Messages" section of the student and of the owner lists the
+  // conversations of the account. The query is a filtered list, so the
+  // rules have to accept the list itself — a single read is not enough.
+  check(
+    'a participant can list its own conversations',
+    await filteredList(
+      TOKENS.student,
+      'conversations',
+      'participantIds',
+      'student1',
+      'updatedAt',
+      'ARRAY_CONTAINS',
+    ),
+    true,
+  );
+  check(
+    'a stranger cannot list the conversations of somebody else',
+    await filteredList(
+      TOKENS.stranger,
+      'conversations',
+      'participantIds',
+      'student1',
+      'updatedAt',
+      'ARRAY_CONTAINS',
+    ),
+    false,
+  );
+  // The "Messages" section of the administrator starts with the same list.
+  // It may be empty, but it must not be refused.
+  check(
+    'an administrator can list the conversations',
+    await filteredList(
+      TOKENS.admin,
+      'conversations',
+      'participantIds',
+      'admin1',
+      'updatedAt',
+      'ARRAY_CONTAINS',
+    ),
+    true,
+  );
   check(
     'a stranger cannot read the conversation',
     await call(TOKENS.stranger, 'GET', '/conversations/conv1'),
@@ -2277,6 +2335,47 @@ async function main() {
   check(
     'an unmapped administrator cannot read an opaque support conversation',
     await call(TOKENS.fakeAdmin, 'GET', '/conversations/conv-admin-opaque'),
+    false,
+  );
+  check(
+    'another live administrator can read an opaque support conversation',
+    await call(TOKENS.admin2, 'GET', '/conversations/conv-admin-opaque'),
+    true,
+  );
+  check(
+    'another live administrator can read the messages of a support conversation',
+    await call(
+      TOKENS.admin2,
+      'GET',
+      '/conversations/conv-admin-opaque/messages/msg-admin-opaque',
+    ),
+    true,
+  );
+  check(
+    'another live administrator can list the messages of a support conversation',
+    await call(
+      TOKENS.admin2,
+      'GET',
+      '/conversations/conv-admin-opaque/messages?pageSize=100',
+    ),
+    true,
+  );
+  check(
+    'another live administrator cannot write directly to a support conversation',
+    await create(
+      TOKENS.admin2,
+      'conversations/conv-admin-opaque/messages',
+      'msg-opaque-admin2-direct',
+      {
+        messageId: string('msg-opaque-admin2-direct'),
+        conversationId: string('conv-admin-opaque'),
+        senderId: string('admin2'),
+        receiverId: string('student1'),
+        content: string('Direct opaque administrator write'),
+        type: string('text'),
+        createdAt: timestamp(),
+      },
+    ),
     false,
   );
   check(

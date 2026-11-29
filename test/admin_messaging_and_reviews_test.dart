@@ -59,11 +59,13 @@ class _AdminChatRepository extends ConversationRepository {
     required String userId,
     required String content,
     required String requestId,
+    String? conversationId,
   }) async {
     adminSends.add({
       'userId': userId,
       'content': content,
       'requestId': requestId,
+      'conversationId': conversationId ?? '',
     });
     if (failuresBeforeSuccess > 0) {
       failuresBeforeSuccess--;
@@ -451,6 +453,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(repository.adminSends, hasLength(1));
       expect(repository.adminSends.single['requestId'], 'request-1');
+      // The answer has to land in the thread which is open. Every
+      // administrator of the platform answers in the same thread.
+      expect(repository.adminSends.single['conversationId'], 'conversation-1');
 
       // Let the error snack bar leave the send button before retrying.
       await tester.pump(const Duration(seconds: 5));

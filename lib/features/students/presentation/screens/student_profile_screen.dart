@@ -135,6 +135,59 @@ class StudentProfileScreen extends ConsumerWidget {
                   child: Column(children: const [ThemeModeSwitch()]),
                 ),
                 const SizedBox(height: 16),
+                Card(
+                  margin: EdgeInsets.zero,
+                  child: Column(
+                    children: [
+                      _ProfileActionTile(
+                        icon: Icons.chat_bubble_outline,
+                        title: 'Messages',
+                        subtitle:
+                            'Your chats with the owners and the support team',
+                        // The section lives in the shell of the area, so it
+                        // is opened with "go".
+                        onTap: () => context.go('/student/messages'),
+                      ),
+                      const Divider(height: 1),
+                      _ProfileActionTile(
+                        icon: Icons.notifications_outlined,
+                        title: 'Notifications',
+                        subtitle: 'See what happened to your bookings',
+                        onTap: () => context.go('/notifications'),
+                      ),
+                      const Divider(height: 1),
+                      _ProfileActionTile(
+                        icon: Icons.help_outline,
+                        title: 'Help & Support',
+                        subtitle: 'Write to the StayServe team',
+                        onTap: () => context.go('/support'),
+                      ),
+                      const Divider(height: 1),
+                      _ProfileActionTile(
+                        icon: Icons.privacy_tip_outlined,
+                        title: 'Privacy Policy',
+                        subtitle: 'How we handle your data',
+                        onTap: () => InfoDialog.show(
+                          context,
+                          title: 'Privacy Policy',
+                          message: AppConstants.privacyPolicyText,
+                        ),
+                      ),
+                      const Divider(height: 1),
+                      _ProfileActionTile(
+                        icon: Icons.description_outlined,
+                        title: 'Terms of Service',
+                        subtitle: 'The rules of using StayServe',
+                        onTap: () => InfoDialog.show(
+                          context,
+                          title: 'Terms of Service',
+                          message: AppConstants.termsOfServiceText,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
                 AppButton(
                   label: 'Edit Profile',
                   onPressed: () {
@@ -158,6 +211,32 @@ class StudentProfileScreen extends ConsumerWidget {
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, stack) => Center(child: Text('Error: $error')),
       ),
+    );
+  }
+}
+
+/// A tappable entry of the profile.
+class _ProfileActionTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _ProfileActionTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 }

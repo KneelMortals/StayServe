@@ -31,6 +31,12 @@ class ConversationModel {
   /// The administrator who owns an [isAdminSupport] conversation.
   final String? adminId;
 
+  /// The subject of a support thread.
+  ///
+  /// It is written by the server when the account writes to the support
+  /// team for the first time. It is empty for every ordinary conversation.
+  final String subject;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -45,6 +51,7 @@ class ConversationModel {
     this.roomTitle = '',
     this.conversationType = 'booking',
     this.adminId,
+    this.subject = '',
     required this.createdAt,
     required this.updatedAt,
   });
@@ -71,6 +78,7 @@ class ConversationModel {
           (json['conversationType'] as String?)?.trim().toLowerCase() ??
           'booking',
       adminId: json['adminId'] as String?,
+      subject: json['subject'] as String? ?? '',
       createdAt: _toDate(json['createdAt']),
       updatedAt: _toDate(json['updatedAt']),
     );
@@ -88,6 +96,7 @@ class ConversationModel {
       'roomTitle': roomTitle,
       'conversationType': conversationType,
       'adminId': adminId,
+      'subject': subject,
       'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': Timestamp.fromDate(updatedAt),
     };
@@ -104,6 +113,7 @@ class ConversationModel {
     String? roomTitle,
     String? conversationType,
     String? adminId,
+    String? subject,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -118,6 +128,7 @@ class ConversationModel {
       roomTitle: roomTitle ?? this.roomTitle,
       conversationType: conversationType ?? this.conversationType,
       adminId: adminId ?? this.adminId,
+      subject: subject ?? this.subject,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -460,6 +471,47 @@ class AdminMessageResult {
       peerName: requiredString('peerName'),
       peerRole: json['peerRole'] is String
           ? (json['peerRole'] as String).trim().toLowerCase()
+          : '',
+      alreadySent: json['alreadySent'] == true,
+    );
+  }
+}
+
+/// The result of a message which was written to the support team.
+class SupportConversationResult {
+  /// The thread the message was written into.
+  final String conversationId;
+
+  /// The id of the stored message.
+  final String messageId;
+
+  /// The subject of the thread.
+  final String subject;
+
+  /// Whether the message had already been sent before.
+  final bool alreadySent;
+
+  const SupportConversationResult({
+    required this.conversationId,
+    required this.messageId,
+    this.subject = '',
+    this.alreadySent = false,
+  });
+
+  factory SupportConversationResult.fromJson(Map<String, dynamic> json) {
+    String requiredString(String key) {
+      final value = json[key];
+      if (value is! String || value.trim().isEmpty) {
+        throw FormatException('Missing $key in the support message.');
+      }
+      return value.trim();
+    }
+
+    return SupportConversationResult(
+      conversationId: requiredString('conversationId'),
+      messageId: requiredString('messageId'),
+      subject: json['subject'] is String
+          ? (json['subject'] as String).trim()
           : '',
       alreadySent: json['alreadySent'] == true,
     );

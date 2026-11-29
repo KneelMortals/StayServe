@@ -54,6 +54,7 @@ import 'package:stayserve/features/owners/presentation/screens/owner_invoices_sc
 import 'package:stayserve/features/owners/presentation/screens/owner_profile_screen.dart';
 import 'package:stayserve/features/owners/presentation/screens/owner_requests_screen.dart';
 import 'package:stayserve/features/profile/presentation/screens/edit_profile_screen.dart';
+import 'package:stayserve/features/support/presentation/screens/help_support_screen.dart';
 import 'package:stayserve/features/reviews/presentation/providers/review_providers.dart';
 import 'package:stayserve/features/reviews/presentation/screens/room_reviews_screen.dart';
 import 'package:stayserve/features/students/presentation/providers/student_providers.dart'
@@ -1088,6 +1089,24 @@ void main() {
         tester,
         name: 'ConversationsScreen',
         build: (_) => const ConversationsScreen(),
+        overrides: [
+          ...commonOverrides(),
+          conversationRepositoryProvider.overrideWithValue(
+            FakeConversationRepository(),
+          ),
+          conversationsProvider.overrideWith(
+            (ref) => Stream.value([auditConversation()]),
+          ),
+        ],
+      );
+    });
+
+    testWidgets('help and support', (tester) async {
+      await _setSurface(tester);
+      await auditScreen(
+        tester,
+        name: 'HelpSupportScreen',
+        build: (_) => const HelpSupportScreen(),
         overrides: [
           ...commonOverrides(),
           conversationRepositoryProvider.overrideWithValue(

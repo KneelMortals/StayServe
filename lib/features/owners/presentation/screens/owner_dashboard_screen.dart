@@ -6,6 +6,7 @@ import '../../../../core/index.dart';
 import '../../../../../firebase/owner/owner_repository.dart';
 import '../../../../../models/join_request_model.dart';
 import '../../../notifications/presentation/widgets/notification_bell.dart';
+import '../../../messaging/presentation/widgets/messages_button.dart';
 import '../providers/owner_providers.dart';
 
 class OwnerDashboardScreen extends ConsumerWidget {
@@ -19,7 +20,12 @@ class OwnerDashboardScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Dashboard'),
-        actions: const [NotificationBell()],
+        actions: const [
+          NotificationBell(),
+          // The messages of the owner: the chats with the students and the
+          // thread of the support team.
+          MessagesButton(route: '/owner/messages'),
+        ],
       ),
       body: RefreshIndicator(
         onRefresh: () async {

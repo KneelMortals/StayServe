@@ -431,6 +431,7 @@ class ConversationRepository {
     required String userId,
     required String content,
     required String requestId,
+    String? conversationId,
   }) async {
     final targetUid = userId.trim();
     final body = content.trim();
@@ -442,12 +443,64 @@ class ConversationRepository {
       throw Exception('A message can be at most 1000 characters long');
     }
 
+    final thread = conversationId?.trim() ?? '';
     final data = await _callInteraction(
       'sendAdminMessage',
-      parameters: {'userId': targetUid, 'content': body, 'requestId': key},
+      parameters: {
+        'userId': targetUid,
+        'content': body,
+        'requestId': key,
+        // The support thread belongs to the account which asked for help.
+        // The administrator answers in the thread which is open.
+        if (thread.isNotEmpty) 'conversationId': thread,
+      },
       fallbackMessage: 'Could not send the administrator message',
     );
     return AdminMessageResult.fromJson(data);
+  }
+
+  /// Writes a message to the StayServe support team.
+  ///
+  /// The thread, the sender and the receiver are owned by the server. The
+  /// client sends the text and, when the account already has a support
+  /// thread, the id of that thread.
+  Future<SupportConversationResult> startSupportConversation({
+    required String content,
+    String subject = '',
+    String? conversationId,
+  }) async {
+    final body = content.trim();
+    final topic = subject.trim();
+    if (body.isEmpty) throw Exception('Enter a message');
+    if (body.length > 1000) {
+      throw Exception('A message can be at most 1000 characters long');
+    }
+
+    final thread = conversationId?.trim() ?? '';
+    // The server derives the message id from the request id, so a retry
+    // after a lost response updates the same message instead of creating a
+    // second one.
+    final requestId = _supportReplyRequestTracker.requestIdFor(
+      body,
+      scope: 'support-start',
+    );
+    try {
+      final data = await _callInteraction(
+        'startSupportConversation',
+        parameters: {
+          'content': body,
+          if (topic.isNotEmpty) 'subject': topic,
+          if (thread.isNotEmpty) 'conversationId': thread,
+          'requestId': requestId,
+        },
+        fallbackMessage: 'Could not send your message to the support team',
+      );
+      _supportReplyRequestTracker.markSucceeded(body, scope: 'support-start');
+      return SupportConversationResult.fromJson(data);
+    } catch (_) {
+      // The request id stays reserved, so the retry uses the same message.
+      rethrow;
+    }
   }
 
   /// Resets the unread counter of the current user for [conversationId].

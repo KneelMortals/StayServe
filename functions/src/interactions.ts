@@ -16,6 +16,7 @@ import {
   ADMIN_SUPPORT_IDENTITY,
   scrubAdministratorMessageIdentities,
 } from './adminSupport';
+import { assertLiveSupportContact, liveAdminUids } from './supportContact';
 
 // Creates the default Firebase app before this module opens Firestore —
 // see the comment in `./firebase.ts`.
@@ -245,9 +246,10 @@ function participantIdsFromConversation(
  * Whether the server-only operation exactly describes an opaque support
  * conversation.
  *
- * The operation is the only place where the real administrator uid is kept.
- * It authorizes that administrator to read the channel without exposing the
- * uid in a tenant-readable conversation document.
+ * The operation names the account which asked for help. The administrator
+ * uid is optional: it names the administrator who answered last, and the
+ * thread is answered by the platform — every live administrator may read and
+ * answer every support channel.
  */
 function adminSupportOperationMatches(
   conversationId: string,
@@ -258,13 +260,11 @@ function adminSupportOperationMatches(
   if (!operationSnapshot?.exists) return false;
   const operation = operationSnapshot.data() as Record<string, any>;
   const conversationAdminId = String(conversation.adminId || '').trim();
-  const operationAdminUid = String(operation.adminUid || '').trim();
   const targetUid = String(operation.targetUid || '').trim();
   return (
     conversationAdminId === ADMIN_SUPPORT_IDENTITY &&
     String(operation.conversationId || '').trim() === conversationId &&
     String(operation.adminIdentity || '').trim() === conversationAdminId &&
-    operationAdminUid.length > 0 &&
     targetUid.length > 0 &&
     participantIds.includes(conversationAdminId) &&
     participantIds.includes(targetUid)
@@ -764,17 +764,25 @@ export const getConversationInteractionDetails = callableHttps.onCall(
       expectedPeerId =
         preliminaryParticipants.find((participantId) => participantId !== uid) ||
         '';
-    } else if (
-      preliminaryIsSupport &&
-      preliminaryOperationSnapshot?.exists &&
-      String(
-        (preliminaryOperationSnapshot.data() as Record<string, any>).adminUid ||
-          '',
-      ).trim() === uid
-    ) {
+    } else if (preliminaryIsSupport && preliminaryOperationSnapshot?.exists) {
       // The real administrator is deliberately absent from the tenant-readable
-      // participant list. The server-only operation proves that this account
-      // owns the opaque support identity for this exact channel.
+      // participant list. Every live administrator of the platform may open
+      // every support channel, so the peer is the account which asked for
+      // help.
+      const callerProfile = await db.collection('users').doc(uid).get();
+      if (
+        !canActAsAdmin({
+          exists: callerProfile.exists,
+          registrationCompleted: callerProfile.get('registrationCompleted'),
+          isActive: callerProfile.get('isActive'),
+          role: callerProfile.get('role'),
+        })
+      ) {
+        throw new functions.https.HttpsError(
+          'permission-denied',
+          'This conversation belongs to somebody else',
+        );
+      }
       expectedPeerId = String(
         (preliminaryOperationSnapshot.data() as Record<string, any>).targetUid ||
           '',
@@ -793,14 +801,23 @@ export const getConversationInteractionDetails = callableHttps.onCall(
       // from the live administrator profile inside the transaction. The
       // opaque identity itself does not need a readable synthetic profile.
       expectedPeerRole = 'admin';
+    } else if (preliminaryIsSupport) {
+      // The support target needs one verified contact — a phone number or an
+      // email address — so that the support team is able to answer.
+      const preliminaryPeer = await db
+        .collection('users')
+        .doc(expectedPeerId)
+        .get();
+      expectedPeerRole = participantRole(preliminaryPeer);
+      await assertLiveSupportContact(expectedPeerId);
     } else {
       const preliminaryPeer = await db
         .collection('users')
         .doc(expectedPeerId)
         .get();
       expectedPeerRole = participantRole(preliminaryPeer);
+      await assertLiveParticipantPhone(expectedPeerId, expectedPeerRole);
     }
-    await assertLiveParticipantPhone(expectedPeerId, expectedPeerRole);
 
     const details = await db.runTransaction(async (transaction) => {
       const [conversationSnapshot, supportOperationSnapshot] =
@@ -835,13 +852,6 @@ export const getConversationInteractionDetails = callableHttps.onCall(
         supportOperationSnapshot,
       );
       const callerIsParticipant = participantIds.includes(uid);
-      const callerIsMappedAdmin =
-        isSupportConversation &&
-        supportOperationMatches &&
-        String(
-          (supportOperationSnapshot?.data() as Record<string, any> | undefined)
-            ?.adminUid || '',
-        ).trim() === uid;
 
       if (
         participantIds.length !== 2 ||
@@ -850,12 +860,6 @@ export const getConversationInteractionDetails = callableHttps.onCall(
         throw new functions.https.HttpsError(
           'failed-precondition',
           'This administrator conversation is malformed.',
-        );
-      }
-      if (!callerIsParticipant && !callerIsMappedAdmin) {
-        throw new functions.https.HttpsError(
-          'permission-denied',
-          'This conversation belongs to somebody else',
         );
       }
 
@@ -899,36 +903,82 @@ export const getConversationInteractionDetails = callableHttps.onCall(
         const operation = supportOperationSnapshot?.exists
           ? (supportOperationSnapshot.data() as Record<string, any>)
           : null;
+        // The administrator who answered last. It is empty while nobody has
+        // answered the thread yet.
         const operationAdminUid = String(operation?.adminUid || '').trim();
-        if (!supportOperationMatches || !operationAdminUid) {
+        if (!supportOperationMatches) {
           throw new functions.https.HttpsError(
             'failed-precondition',
             'This administrator conversation is malformed.',
           );
         }
-        const actualAdminUid = operationAdminUid;
 
-        const [adminSnapshot, targetSnapshot] = await Promise.all([
-          transaction.get(db.collection('users').doc(actualAdminUid)),
-          transaction.get(db.collection('users').doc(targetId)),
-        ]);
-        const callerIsAdmin = uid === actualAdminUid;
-        assertParticipantRoleUnchanged(
-          callerIsAdmin ? targetSnapshot : adminSnapshot,
-          expectedPeerRole,
-          'The other participant is no longer available for this conversation.',
-        );
-        if (
-          !canActAsAdmin({
-            exists: adminSnapshot.exists,
-            registrationCompleted: adminSnapshot.get('registrationCompleted'),
-            isActive: adminSnapshot.get('isActive'),
-            role: adminSnapshot.get('role'),
-          })
-        ) {
+        const [adminSnapshot, targetSnapshot, callerProfileSnapshot] =
+          await Promise.all([
+            operationAdminUid
+              ? transaction.get(db.collection('users').doc(operationAdminUid))
+              : Promise.resolve(null),
+            transaction.get(db.collection('users').doc(targetId)),
+            transaction.get(db.collection('users').doc(uid)),
+          ]);
+
+        // Every live administrator of the platform answers every support
+        // channel, so the thread is not bound to one account.
+        const callerIsLiveAdmin = canActAsAdmin({
+          exists: callerProfileSnapshot.exists,
+          registrationCompleted: callerProfileSnapshot.get('registrationCompleted'),
+          isActive: callerProfileSnapshot.get('isActive'),
+          role: callerProfileSnapshot.get('role'),
+        });
+        const callerIsSupportTarget = uid === targetId;
+
+        if (callerIsSupportTarget) {
+          // The account which asked for help needs a live administrator who
+          // is able to answer the thread.
+          //
+          // The support team answers as a team: every live administrator may
+          // answer every support channel. A thread which nobody has answered
+          // yet has no administrator in its mapping, so the platform only
+          // needs **one** live administrator.
+          const adminIsLive = adminSnapshot
+            ? canActAsAdmin({
+                exists: adminSnapshot.exists,
+                registrationCompleted: adminSnapshot.get('registrationCompleted'),
+                isActive: adminSnapshot.get('isActive'),
+                role: adminSnapshot.get('role'),
+              })
+            : false;
+          if (!adminIsLive && !callerIsLiveAdmin) {
+            const liveAdmins = await liveAdminUids();
+            if (liveAdmins.length === 0) {
+              throw new functions.https.HttpsError(
+                'permission-denied',
+                'The administrator for this conversation is no longer available.',
+              );
+            }
+          }
+        } else if (!callerIsLiveAdmin) {
           throw new functions.https.HttpsError(
             'permission-denied',
-            'The administrator for this conversation is no longer available.',
+            'This conversation belongs to somebody else',
+          );
+        }
+
+        // The peer of the account which asked for help is the administrator;
+        // the peer of an administrator is the account itself.
+        if (callerIsSupportTarget) {
+          if (adminSnapshot) {
+            assertParticipantRoleUnchanged(
+              adminSnapshot,
+              'admin',
+              'The other participant is no longer available for this conversation.',
+            );
+          }
+        } else {
+          assertParticipantRoleUnchanged(
+            targetSnapshot,
+            expectedPeerRole,
+            'The other participant is no longer available for this conversation.',
           );
         }
         if (!isLiveInteractionAccount(targetSnapshot)) {
@@ -945,9 +995,9 @@ export const getConversationInteractionDetails = callableHttps.onCall(
         return {
           success: true,
           conversationId,
-          peerId: callerIsAdmin ? targetId : adminId,
-          peerName: callerIsAdmin ? targetName : 'StayServe Admin',
-          peerRole: callerIsAdmin
+          peerId: callerIsLiveAdmin ? targetId : adminId,
+          peerName: callerIsLiveAdmin ? targetName : 'StayServe Admin',
+          peerRole: callerIsLiveAdmin
             ? String(targetSnapshot.get('role') || '').trim().toLowerCase()
             : 'admin',
           roomId: '',

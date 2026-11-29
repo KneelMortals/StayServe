@@ -36,7 +36,9 @@ class AppButton extends StatelessWidget {
             child: CircularProgressIndicator(
               strokeWidth: 2,
               valueColor: AlwaysStoppedAnimation<Color>(
-                type == ButtonType.primary ? theme.colorScheme.onPrimary : theme.colorScheme.primary,
+                type == ButtonType.primary
+                    ? theme.colorScheme.onPrimary
+                    : theme.colorScheme.primary,
               ),
             ),
           )
@@ -95,10 +97,12 @@ class AppButton extends StatelessWidget {
           width: isFullWidth ? double.infinity : null,
           child: ElevatedButton(
             onPressed: isDisabled ? null : onPressed,
-            style: style ?? ElevatedButton.styleFrom(
-              backgroundColor: theme.colorScheme.error,
-              foregroundColor: theme.colorScheme.onError,
-            ),
+            style:
+                style ??
+                ElevatedButton.styleFrom(
+                  backgroundColor: theme.colorScheme.error,
+                  foregroundColor: theme.colorScheme.onError,
+                ),
             child: child,
           ),
         );
@@ -176,6 +180,35 @@ class AppTextField extends StatelessWidget {
         prefixIcon: prefixIcon,
         suffixIcon: suffixIcon,
         counterText: maxLength != null ? '' : null,
+      ),
+    );
+  }
+}
+
+/// Shows a short piece of information (privacy policy, terms, ...).
+///
+/// The message scrolls: a long text would otherwise be cut off by the
+/// dialog. The scroll view does not hide the words from the screen reader —
+/// the text keeps its own node in the accessibility tree.
+class InfoDialog {
+  const InfoDialog._();
+
+  static Future<void> show(
+    BuildContext context, {
+    required String title,
+    required String message,
+  }) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(child: Text(message)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }
@@ -345,10 +378,12 @@ class AppAvatar extends StatelessWidget {
       backgroundColor: bgColor,
       child: Text(
         name != null ? AppHelpers.getInitials(name!) : '?',
-        style: textStyle ?? theme.textTheme.titleMedium?.copyWith(
-          color: theme.colorScheme.onPrimaryContainer,
-          fontWeight: FontWeight.w600,
-        ),
+        style:
+            textStyle ??
+            theme.textTheme.titleMedium?.copyWith(
+              color: theme.colorScheme.onPrimaryContainer,
+              fontWeight: FontWeight.w600,
+            ),
       ),
     );
   }
@@ -382,14 +417,12 @@ class EmptyState extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(AppSpacing.xl),
               decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer.withValues(alpha: 0.3),
+                color: theme.colorScheme.primaryContainer.withValues(
+                  alpha: 0.3,
+                ),
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                icon,
-                size: 64,
-                color: theme.colorScheme.primary,
-              ),
+              child: Icon(icon, size: 64, color: theme.colorScheme.primary),
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(
@@ -453,7 +486,10 @@ class LoadingOverlay extends StatelessWidget {
                     const CircularProgressIndicator(),
                     if (message != null) ...[
                       const SizedBox(height: AppSpacing.md),
-                      Text(message!, style: Theme.of(context).textTheme.bodyMedium),
+                      Text(
+                        message!,
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
                     ],
                   ],
                 ),
@@ -504,7 +540,10 @@ class ErrorBanner extends StatelessWidget {
           if (onRetry != null)
             TextButton(
               onPressed: onRetry,
-              child: Text('Retry', style: TextStyle(color: theme.colorScheme.error)),
+              child: Text(
+                'Retry',
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
             ),
           if (onDismiss != null)
             IconButton(
@@ -544,12 +583,16 @@ class AppFilterChip extends StatelessWidget {
       selectedColor: theme.colorScheme.primaryContainer,
       checkmarkColor: theme.colorScheme.primary,
       labelStyle: theme.textTheme.labelMedium?.copyWith(
-        color: selected ? theme.colorScheme.primary : theme.colorScheme.onSurfaceVariant,
+        color: selected
+            ? theme.colorScheme.primary
+            : theme.colorScheme.onSurfaceVariant,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppBorderRadius.full),
         side: BorderSide(
-          color: selected ? theme.colorScheme.primary : theme.colorScheme.outlineVariant,
+          color: selected
+              ? theme.colorScheme.primary
+              : theme.colorScheme.outlineVariant,
         ),
       ),
     );
@@ -621,7 +664,6 @@ class ConfirmationDialog extends StatelessWidget {
     );
   }
 }
-
 
 /// A dialog with a single text field.
 ///

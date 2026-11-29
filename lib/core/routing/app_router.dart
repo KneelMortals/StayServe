@@ -44,6 +44,7 @@ import '../../features/admin/presentation/screens/admin_launch_areas_screen.dart
 import '../../features/admin/presentation/screens/admin_messages_screen.dart';
 import '../../features/messaging/presentation/screens/conversations_screen.dart';
 import '../../features/messaging/presentation/screens/chat_screen.dart';
+import '../../features/support/presentation/screens/help_support_screen.dart';
 import '../../features/invoices/presentation/screens/invoice_detail_screen.dart';
 import '../../features/notifications/presentation/screens/notifications_screen.dart';
 
@@ -219,6 +220,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const StudentRequestsScreen(),
           ),
           GoRoute(
+            path: '/student/messages',
+            name: 'student-messages',
+            builder: (context, state) => const ConversationsScreen(),
+          ),
+          GoRoute(
             path: '/student/profile',
             name: 'student-profile',
             builder: (context, state) => const StudentProfileScreen(),
@@ -298,6 +304,11 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/owner/invoices',
             name: 'owner-invoices',
             builder: (context, state) => const OwnerInvoicesScreen(),
+          ),
+          GoRoute(
+            path: '/owner/messages',
+            name: 'owner-messages',
+            builder: (context, state) => const ConversationsScreen(),
           ),
           GoRoute(
             path: '/owner/profile',
@@ -417,6 +428,16 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => BackToDashboard(
           location: state.uri.path,
           child: const NotificationsScreen(),
+        ),
+      ),
+      // The support channel of a student or a room owner. The screen writes
+      // to the support team and shows the answers of the team.
+      GoRoute(
+        path: '/support',
+        name: 'support',
+        builder: (context, state) => BackToDashboard(
+          location: state.uri.path,
+          child: const HelpSupportScreen(),
         ),
       ),
     ],
@@ -623,6 +644,13 @@ String homeForRole(UserRole? role) {
 /// own area, while shared routes (rooms, chat, invoices, notifications) are
 /// open to everyone.
 bool _roleMatchesArea(UserRole? role, String location) {
+  // The support channel belongs to the students and to the room owners.
+  // The administrators of the platform answer the messages — they do not
+  // write to the support team themselves.
+  if (location.startsWith('/support')) {
+    return role == UserRole.student || role == UserRole.owner;
+  }
+
   if (role == UserRole.admin) return true;
 
   if (location.startsWith('/student')) {
@@ -675,6 +703,7 @@ class StudentShell extends ConsumerWidget {
 final List<String> kStudentSections = [
   for (final item in kStudentNavItems) item.route,
   '/student/requests',
+  '/student/messages',
 ];
 
 /// The tabs of the student area.
@@ -766,6 +795,7 @@ class OwnerShell extends ConsumerWidget {
 /// The **sections** of the owner area.
 final List<String> kOwnerSections = [
   for (final item in kOwnerNavItems) item.route,
+  '/owner/messages',
 ];
 
 /// The tabs of the owner area.

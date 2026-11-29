@@ -40,7 +40,7 @@ class OwnerProfileScreen extends ConsumerWidget {
               onTap: () {
                 final email = profile?.email ?? '';
                 if (email.isEmpty) {
-                  _showInfo(
+                  InfoDialog.show(
                     context,
                     title: 'No password to change',
                     message:
@@ -74,44 +74,39 @@ class OwnerProfileScreen extends ConsumerWidget {
               onTap: () => context.go('/notifications'),
             ),
             _ProfileTile(
+              icon: Icons.chat_bubble_outline,
+              title: 'Messages',
+              subtitle: 'Your chats with the students and the support team',
+              // The section lives in the shell of the area, so it is opened
+              // with "go".
+              onTap: () => context.go('/owner/messages'),
+            ),
+            _ProfileTile(
               icon: Icons.help_outline,
               title: 'Help & Support',
-              subtitle: 'Get in touch with the StayServe team',
-              onTap: () => _showInfo(
-                context,
-                title: 'Help & Support',
-                message:
-                    'Need a hand? Write to us at '
-                    '${AppConstants.supportEmail} and we will get back to you '
-                    'within one working day.',
-              ),
+              subtitle: 'Write to the StayServe team',
+              // The support team answers inside the app. The screen opens
+              // the thread of the account, so the answer arrives there too.
+              onTap: () => context.go('/support'),
             ),
             _ProfileTile(
               icon: Icons.privacy_tip_outlined,
               title: 'Privacy Policy',
               subtitle: 'How we handle your data',
-              onTap: () => _showInfo(
+              onTap: () => InfoDialog.show(
                 context,
                 title: 'Privacy Policy',
-                message:
-                    'StayServe only stores the data you give us: your name, '
-                    'email address, optional phone number, your listings and '
-                    'the requests you send. Your data is never sold, and '
-                    'deleting your account removes it permanently.',
+                message: AppConstants.privacyPolicyText,
               ),
             ),
             _ProfileTile(
               icon: Icons.description_outlined,
               title: 'Terms of Service',
               subtitle: 'The rules of using StayServe',
-              onTap: () => _showInfo(
+              onTap: () => InfoDialog.show(
                 context,
                 title: 'Terms of Service',
-                message:
-                    'Listings must be genuine and the rent must match what '
-                    'you publish. Platform fees are charged only after a '
-                    'student joins a room, and a booking is confirmed once '
-                    'the payment has been verified.',
+                message: AppConstants.termsOfServiceText,
               ),
             ),
           ]),
@@ -235,30 +230,6 @@ class OwnerProfileScreen extends ConsumerWidget {
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// Shows a short piece of information (privacy policy, terms, support).
-  void _showInfo(
-    BuildContext context, {
-    required String title,
-    required String message,
-  }) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(title),
-        // The message scrolls: a long text would otherwise be cut off by the
-        // dialog. The scroll view does not hide the words from the screen
-        // reader — the text keeps its own node in the accessibility tree.
-        content: SingleChildScrollView(child: Text(message)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),

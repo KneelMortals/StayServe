@@ -589,6 +589,43 @@ While `legacyMode` is true, a profile that was created **before** the cutoff
 and has neither marker may still be used. Set `legacyMode: false` when the
 backfill is complete — from that point on a missing value is always denied.
 
+### 5.1.3 The support channels
+
+Every student and every owner can write to the support team from **Help &
+Support** in the profile. The screen never shows an address of an owner or
+of an administrator - the question only goes to the platform.
+
+The thread is written by the server only:
+
+| Callable | Who may call it | What it does |
+|---|---|---|
+| `startSupportConversation` | live student or live owner | creates (or continues) the **one** support thread of the account and writes the message, the preview and the unread counters |
+| `sendAdminMessage` | live admin | answers in a support thread (`conversationId`) or writes the first message of an existing thread |
+| `markAdminSupportConversationRead` | live admin | clears the unread counter of a support thread |
+| `listAdminSupportConversations` | live admin | lists **all** support threads of the platform |
+
+The thread of an account is `SUPPORT-<sha256("support:"+uid)>`, so a second
+question continues the first one. The documents are ordinary conversations:
+the participant list holds the account and the opaque identity
+`adminIdentities/support/profile`, so no raw administrator uid ever reaches
+a tenant.
+
+The real administrator, the account which asked for help and the
+administrator who answered last are kept in the server-only collection
+`adminSupportConversationOperations`. The rules use it to decide whether a
+conversation really is a support channel - but **every live administrator**
+may read and list **every** support channel, because the support team
+answers as a team and an administrator who picks up somebody else's question
+has to see the whole thread.
+
+The clients write nothing into a support channel themselves: the rules deny
+every client write of a support conversation and of its messages, so a
+preview, an unread counter or the participant list cannot be forged.
+
+The **Messages** section of the student, of the owner and of the
+administrator lists the conversations of the account (the administrator sees
+every support thread of the platform).
+
 ### 5.2 Testing the rules locally
 
 The rules are covered by automated test suites that run against the local

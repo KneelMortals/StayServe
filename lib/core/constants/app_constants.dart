@@ -20,8 +20,21 @@ class AppConstants {
   /// Percentage of the monthly rent charged as the platform fee.
   static const double platformFeePercentage = 30;
 
-  /// The address users can contact for support.
-  static const String supportEmail = 'shauryaprataprai2007@gmail.com';
+  /// The privacy policy shown inside the app.
+  ///
+  /// The same wording is published on the web page of the app, so the
+  /// account holder reads one text and not two.
+  static const String privacyPolicyText =
+      'StayServe only stores the data you give us: your name, email address, '
+      'optional phone number, your listings and the requests you send. '
+      'Your data is never sold, and deleting your account removes it '
+      'permanently.';
+
+  /// The terms of service shown inside the app.
+  static const String termsOfServiceText =
+      'Listings must be genuine and the rent must match what you publish. '
+      'Platform fees are charged only after a student joins a room, and a '
+      'booking is confirmed once the payment has been verified.';
 
   static const int defaultPageSize = 20;
   static const int maxImageSize = 5 * 1024 * 1024; // 5MB
@@ -34,28 +47,83 @@ class AppConstants {
   static const String firebaseConfigFile = 'firebase_options.dart';
 
   static const List<String> indianStates = [
-    'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
-    'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka',
-    'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram',
-    'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu',
-    'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
-    'Andaman and Nicobar Islands', 'Chandigarh', 'Dadra and Nagar Haveli and Daman and Diu',
-    'Delhi', 'Jammu and Kashmir', 'Ladakh', 'Lakshadweep', 'Puducherry',
+    'Andhra Pradesh',
+    'Arunachal Pradesh',
+    'Assam',
+    'Bihar',
+    'Chhattisgarh',
+    'Goa',
+    'Gujarat',
+    'Haryana',
+    'Himachal Pradesh',
+    'Jharkhand',
+    'Karnataka',
+    'Kerala',
+    'Madhya Pradesh',
+    'Maharashtra',
+    'Manipur',
+    'Meghalaya',
+    'Mizoram',
+    'Nagaland',
+    'Odisha',
+    'Punjab',
+    'Rajasthan',
+    'Sikkim',
+    'Tamil Nadu',
+    'Telangana',
+    'Tripura',
+    'Uttar Pradesh',
+    'Uttarakhand',
+    'West Bengal',
+    'Andaman and Nicobar Islands',
+    'Chandigarh',
+    'Dadra and Nagar Haveli and Daman and Diu',
+    'Delhi',
+    'Jammu and Kashmir',
+    'Ladakh',
+    'Lakshadweep',
+    'Puducherry',
   ];
 
-  static const List<String> roomTypes = ['single', 'double', 'triple', 'shared'];
+  static const List<String> roomTypes = [
+    'single',
+    'double',
+    'triple',
+    'shared',
+  ];
   static const List<String> furnishingTypes = ['unfurnished', 'semi', 'fully'];
   static const List<String> genderPreferences = ['male', 'female', 'any'];
-  static const List<String> roomStatuses = ['available', 'occupied', 'inactive'];
+  static const List<String> roomStatuses = [
+    'available',
+    'occupied',
+    'inactive',
+  ];
 
   static const List<String> amenities = [
-    'WiFi', 'AC', 'Geyser', 'Washing Machine', 'Refrigerator', 'TV',
-    'Attached Bathroom', 'Balcony', 'Parking', 'Security', 'Power Backup',
-    'Lift', 'Furnished', 'Meals', 'Laundry', 'Housekeeping',
+    'WiFi',
+    'AC',
+    'Geyser',
+    'Washing Machine',
+    'Refrigerator',
+    'TV',
+    'Attached Bathroom',
+    'Balcony',
+    'Parking',
+    'Security',
+    'Power Backup',
+    'Lift',
+    'Furnished',
+    'Meals',
+    'Laundry',
+    'Housekeeping',
   ];
 
   static const List<String> sortOptions = [
-    'relevance', 'distance', 'lowest_rent', 'highest_rent', 'newest',
+    'relevance',
+    'distance',
+    'lowest_rent',
+    'highest_rent',
+    'newest',
   ];
 
   static const Map<String, String> sortLabels = {
@@ -69,9 +137,7 @@ class AppConstants {
   /// The distance limits the student can pick in the search filters.
   ///
   /// The value is the radius in kilometres; `null` means "no limit".
-  static const List<double?> distanceOptions = [
-    null, 1, 2, 5, 10, 25, 50,
-  ];
+  static const List<double?> distanceOptions = [null, 1, 2, 5, 10, 25, 50];
 
   /// The label of a distance filter option.
   static String distanceOptionLabel(double? km) {

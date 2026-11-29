@@ -15,6 +15,7 @@ import {
 import {
   notificationDocumentData,
   notificationRecipientAllows,
+  notifyAll,
   pushToDevice,
 } from './notifications';
 import {
@@ -27,7 +28,13 @@ import {
   ADMIN_SUPPORT_IDENTITY,
   adminSupportIdentityFor,
   scrubAdministratorMessageIdentities,
+  supportConversationId,
+  supportOperationMatchesConversation,
 } from './adminSupport';
+import {
+  assertLiveSupportContact,
+  liveAdminUids,
+} from './supportContact';
 
 export {
   ADMIN_SUPPORT_CONVERSATION_OPERATIONS,
@@ -363,125 +370,77 @@ async function deliverAdminMessageNotification(options: {
   });
 }
 
-/** The two distinct participant ids of a support conversation. */
-function adminSupportParticipantIds(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return Array.from(
-    new Set(
-      value.filter(
-        (participantId): participantId is string =>
-          typeof participantId === 'string' && participantId.trim().length > 0,
-      ),
-    ),
-  );
-}
-
 /**
- * Whether the server-only operation and public parent describe one support
- * conversation owned by [adminUid].
+ * Returns every support channel of the platform.
  *
- * Both sides of the mapping are checked. A malformed operation, a mismatched
- * target or a parent which still contains another administrator is never
- * exposed through the inbox.
- */
-function mappedAdminSupportConversationMatches(options: {
-  conversationId: string;
-  conversation: Record<string, any>;
-  operation: Record<string, any>;
-  adminUid: string;
-}): boolean {
-  const participants = adminSupportParticipantIds(
-    options.conversation.participantIds,
-  );
-  const targetUid = String(options.operation.targetUid || '').trim();
-  return (
-    options.conversation.conversationType === 'adminSupport' &&
-    String(options.conversation.adminId || '').trim() === ADMIN_SUPPORT_IDENTITY &&
-    options.conversation.adminVerified === true &&
-    options.conversation.createdByServer === true &&
-    participants.length === 2 &&
-    participants.includes(ADMIN_SUPPORT_IDENTITY) &&
-    participants.includes(targetUid) &&
-    targetUid !== ADMIN_SUPPORT_IDENTITY &&
-    String(options.operation.operationId || '').trim() ===
-      options.conversationId &&
-    String(options.operation.conversationId || '').trim() ===
-      options.conversationId &&
-    String(options.operation.sourceType || '').trim() ===
-      'adminSupportConversation' &&
-    String(options.operation.adminUid || '').trim() === options.adminUid &&
-    String(options.operation.adminIdentity || '').trim() ===
-      ADMIN_SUPPORT_IDENTITY &&
-    targetUid.length > 0
-  );
-}
-
-/**
- * Returns the support channels mapped to one live administrator.
+ * Every administrator may read and answer every support channel, so the
+ * inbox is **not** filtered by the administrator: the durable mapping and
+ * the opaque parent decide which channels exist.
  *
- * The tenant-readable conversation stores an opaque administrator identity,
- * so a normal `participantIds` query cannot discover the real administrator's
- * inbox. The server-only operation is the authoritative index. Legacy
- * channels which still contain the raw administrator uid are migrated first
- * and therefore enter the same durable mapping.
+ * Legacy channels which still contain the raw administrator uid are migrated
+ * first, so they enter the same durable mapping and become readable.
  */
-async function adminSupportConversationIdsFor(
-  adminUid: string,
-): Promise<string[]> {
-  const legacySnapshot = await db
+async function adminSupportConversationIdsFor(): Promise<string[]> {
+  const supportSnapshot = await db
     .collection('conversations')
-    .where('adminId', '==', adminUid)
+    .where('conversationType', '==', 'adminSupport')
+    .limit(500)
     .get();
 
-  for (const conversation of legacySnapshot.docs) {
-    const data = conversation.data() as Record<string, any>;
-    if (data.conversationType !== 'adminSupport') continue;
-    try {
-      await migrateLegacyAdminSupportConversation(
-        conversation.ref,
-        conversation.id,
-      );
-    } catch (error) {
-      // A malformed or no-longer-valid legacy channel must not hide the
-      // administrator's other support conversations.
-      console.error(
-        `Could not migrate legacy support conversation ${conversation.id}:`,
-        error,
-      );
-    }
-  }
-
-  const operationSnapshot = await db
-    .collection(ADMIN_SUPPORT_CONVERSATION_OPERATIONS)
-    .where('adminUid', '==', adminUid)
-    .get();
   const conversationIds = new Set<string>();
 
-  await Promise.all(
-    operationSnapshot.docs.map(async (operationDocument) => {
-      const operation = operationDocument.data() as Record<string, any>;
-      const conversationId = String(operation.conversationId || '').trim();
-      if (!conversationId || conversationId !== operationDocument.id) return;
+  for (const conversation of supportSnapshot.docs) {
+    const data = conversation.data() as Record<string, any>;
+    const adminId = String(data.adminId || '').trim();
 
-      const conversation = await db
-        .collection('conversations')
-        .doc(conversationId)
-        .get();
-      if (!conversation.exists) return;
-      const conversationData = conversation.data() as Record<string, any>;
-      if (
-        !mappedAdminSupportConversationMatches({
-          conversationId,
-          conversation: conversationData,
-          operation,
-          adminUid,
-        })
-      ) {
-        return;
+    // A legacy channel still contains the raw administrator uid. The
+    // Firestore rules refuse it until the server migrated it.
+    if (adminId !== ADMIN_SUPPORT_IDENTITY) {
+      try {
+        await migrateLegacyAdminSupportConversation(
+          conversation.ref,
+          conversation.id,
+        );
+      } catch (error) {
+        // A malformed or no-longer-valid legacy channel must not hide the
+        // other support conversations.
+        console.error(
+          `Could not migrate legacy support conversation ${conversation.id}:`,
+          error,
+        );
+        continue;
       }
-      conversationIds.add(conversationId);
-    }),
-  );
+    }
+
+    const migrated = await conversation.ref.get();
+    if (!migrated.exists) continue;
+    const migratedData = migrated.data() as Record<string, any>;
+    if (
+      String(migratedData.adminId || '').trim() !== ADMIN_SUPPORT_IDENTITY ||
+      migratedData.privacyMigrationInProgress === true
+    ) {
+      continue;
+    }
+
+    const operationSnapshot = await db
+      .collection(ADMIN_SUPPORT_CONVERSATION_OPERATIONS)
+      .doc(conversation.id)
+      .get();
+    const operation = operationSnapshot.exists
+      ? (operationSnapshot.data() as Record<string, any>)
+      : null;
+    if (
+      !supportOperationMatchesConversation({
+        conversationId: conversation.id,
+        conversation: migratedData,
+        operation,
+      })
+    ) {
+      continue;
+    }
+
+    conversationIds.add(conversation.id);
+  }
 
   return Array.from(conversationIds).sort();
 }
@@ -489,9 +448,12 @@ async function adminSupportConversationIdsFor(
 /**
  * Lists the administrator's support inbox.
  *
+ * Every support channel of the platform is listed: the support team answers
+ * as a team, and every administrator has to see every support message.
+ *
  * Only conversation ids are returned. The client then reads each exact
  * document through Firestore, where the rules independently verify the
- * server-only administrator mapping for every request.
+ * server-owned mapping for every request.
  */
 export const listAdminSupportConversations = callableHttps.onCall(
   async (_data, context) => {
@@ -504,7 +466,7 @@ export const listAdminSupportConversations = callableHttps.onCall(
 
     const adminUid = context.auth.uid;
     await assertLiveAdmin(adminUid);
-    const conversationIds = await adminSupportConversationIdsFor(adminUid);
+    const conversationIds = await adminSupportConversationIdsFor();
     return {
       success: true,
       conversationIds,
@@ -541,13 +503,14 @@ export const markAdminSupportConversationRead = callableHttps.onCall(
       );
     }
 
-    // The tenant needs a **live** verified phone, exactly like every other
-    // tenant operation. The cached `phoneVerified` flag alone can stay true
-    // after a phone provider was unlinked or replaced, so the live Auth proof
-    // decides. The administrator is phone-exempt and is checked below.
+    // The tenant needs one **live** verified contact, exactly like every
+    // other tenant operation. The cached profile flags alone can stay true
+    // after a phone provider was unlinked or replaced, so the live Auth
+    // record decides. The administrator is contact-exempt and is checked
+    // below.
     const callerIsAdmin = await isLiveAdminAccount(callerUid);
     if (!callerIsAdmin) {
-      await assertLiveVerifiedPhone(callerUid);
+      await assertLiveSupportContact(callerUid);
     }
 
     const conversationRef = db
@@ -574,19 +537,11 @@ export const markAdminSupportConversationRead = callableHttps.onCall(
 
       const conversation = conversationSnapshot.data() as Record<string, any>;
       const operation = operationSnapshot.data() as Record<string, any>;
-      const mappedAdminUid = String(operation.adminUid || '').trim();
-      if (!mappedAdminUid) {
-        throw new functions.https.HttpsError(
-          'failed-precondition',
-          'This administrator conversation is malformed.',
-        );
-      }
       if (
-        !mappedAdminSupportConversationMatches({
+        !supportOperationMatchesConversation({
           conversationId,
           conversation,
           operation,
-          adminUid: mappedAdminUid,
         })
       ) {
         throw new functions.https.HttpsError(
@@ -595,26 +550,18 @@ export const markAdminSupportConversationRead = callableHttps.onCall(
         );
       }
 
-      const adminSnapshot = await transaction.get(
-        db.collection('users').doc(mappedAdminUid),
-      );
-      const isMappedAdmin = callerUid === mappedAdminUid;
+      // Every administrator of the platform reads every support channel, so
+      // the administrator is not tied to the one who answered last.
+      const isAdmin = canActAsAdmin({
+        exists: callerSnapshot.exists,
+        registrationCompleted: callerSnapshot.get('registrationCompleted'),
+        isActive: callerSnapshot.get('isActive'),
+        role: callerSnapshot.get('role'),
+      });
       const isTarget = String(operation.targetUid || '').trim() === callerUid;
 
-      if (isMappedAdmin) {
-        if (
-          !canActAsAdmin({
-            exists: adminSnapshot.exists,
-            registrationCompleted: adminSnapshot.get('registrationCompleted'),
-            isActive: adminSnapshot.get('isActive'),
-            role: adminSnapshot.get('role'),
-          })
-        ) {
-          throw new functions.https.HttpsError(
-            'permission-denied',
-            'Admin access required',
-          );
-        }
+      if (isAdmin) {
+        // The administrator is phone-exempt.
       } else if (isTarget) {
         // The support target needs a live verified phone, exactly like every
         // other tenant operation. The live Auth proof was verified before the
@@ -650,7 +597,7 @@ export const markAdminSupportConversationRead = callableHttps.onCall(
 
       // The administrator reads the opaque identity key, the support target
       // reads its own uid key. Every other counter is preserved.
-      const unreadKey = isMappedAdmin ? ADMIN_SUPPORT_IDENTITY : callerUid;
+      const unreadKey = isAdmin ? ADMIN_SUPPORT_IDENTITY : callerUid;
       const previousUnread = unread[unreadKey];
       const previousCount =
         typeof previousUnread === 'number' && Number.isFinite(previousUnread)
@@ -724,7 +671,56 @@ export const sendAdminMessage = callableHttps.onCall(async (data, context) => {
     );
   }
 
-  const conversationId = adminConversationId(adminUid, targetUid);
+  const adminIdentity = adminSupportIdentityFor(adminUid);
+  const requestedConversationId = String(data?.conversationId || '').trim();
+
+  // The support thread belongs to the account which asked for help, so every
+  // administrator answers in the **same** thread. An administrator who
+  // replies in an existing thread names that thread; every other case uses
+  // the deterministic thread of the account.
+  let conversationId = supportConversationId(targetUid);
+  if (requestedConversationId) {
+    const requestedSnapshot = await db
+      .collection('conversations')
+      .doc(requestedConversationId)
+      .get();
+    if (requestedSnapshot.exists) {
+      const requestedData = requestedSnapshot.data() as Record<string, any>;
+      const requestedParticipants = Array.from(
+        new Set((requestedData.participantIds || []) as string[]),
+      ).sort();
+      const requestedTargetsAccount =
+        requestedParticipants.length === 2 &&
+        requestedParticipants.includes(adminIdentity) &&
+        requestedParticipants.includes(targetUid);
+      if (
+        requestedData.conversationType !== 'adminSupport' ||
+        !requestedTargetsAccount
+      ) {
+        throw new functions.https.HttpsError(
+          'failed-precondition',
+          'The administrator conversation is malformed.',
+        );
+      }
+      conversationId = requestedConversationId;
+    }
+  } else {
+    // A legacy channel of this administrator still contains the raw
+    // administrator uid. It is continued here, so the server converts it to
+    // the opaque identity instead of leaving it unreadable.
+    const legacyConversationId = adminConversationId(adminUid, targetUid);
+    const legacySnapshot = await db
+      .collection('conversations')
+      .doc(legacyConversationId)
+      .get();
+    if (legacySnapshot.exists) {
+      const legacyData = legacySnapshot.data() as Record<string, any>;
+      if (legacyData.conversationType === 'adminSupport') {
+        conversationId = legacyConversationId;
+      }
+    }
+  }
+
   const conversationRef = db.collection('conversations').doc(conversationId);
   const messageId = `MSG-${crypto
     .createHash('sha256')
@@ -738,15 +734,14 @@ export const sendAdminMessage = callableHttps.onCall(async (data, context) => {
   const conversationOperationRef = db
     .collection(ADMIN_SUPPORT_CONVERSATION_OPERATIONS)
     .doc(conversationId);
-  const adminIdentity = adminSupportIdentityFor(adminUid);
   const identityProfileRef = db.collection('users').doc(adminIdentity);
   const participants = [adminIdentity, targetUid].sort();
   const legacyParticipants = [adminUid, targetUid].sort();
 
-  // The cached profile can still say that a phone was verified after the
+  // The cached profile can still say that a contact was verified after the
   // provider was unlinked in Firebase Auth. A support message is sensitive,
   // so the recipient's live identity is checked before the message is stored.
-  await assertLiveVerifiedPhone(targetUid);
+  await assertLiveSupportContact(targetUid);
 
   const result = await db.runTransaction(async (transaction) => {
     const [
@@ -807,11 +802,15 @@ export const sendAdminMessage = callableHttps.onCall(async (data, context) => {
     if (conversationOperationSnapshot.exists) {
       const existingConversationOperation =
         conversationOperationSnapshot.data() as Record<string, any>;
+      // The administrator uid names the administrator who answered last. It
+      // may change, because every administrator of the platform answers in
+      // the same support thread. The target and the thread itself may not.
       if (
-        String(existingConversationOperation.adminUid || '') !== adminUid ||
         String(existingConversationOperation.targetUid || '') !== targetUid ||
         String(existingConversationOperation.conversationId || '') !==
-          conversationId
+          conversationId ||
+        String(existingConversationOperation.adminIdentity || '') !==
+          adminIdentity
       ) {
         throw new functions.https.HttpsError(
           'failed-precondition',
@@ -1111,9 +1110,20 @@ export const sendAdminSupportReply = callableHttps.onCall(
       );
     }
 
-    // The support channel is sensitive. The target needs a live verified
-    // phone, exactly like every other tenant operation.
-    await assertLiveVerifiedPhone(targetUid);
+    // The support channel is sensitive. The target needs one live verified
+    // contact, exactly like every other tenant operation.
+    await assertLiveSupportContact(targetUid);
+
+    // The support team has to be able to answer the thread. The thread is
+    // not bound to one administrator, so it is enough that the platform has
+    // a live administrator at all.
+    const liveAdmins = await liveAdminUids();
+    if (liveAdmins.length === 0) {
+      throw new functions.https.HttpsError(
+        'permission-denied',
+        'The administrator for this conversation is no longer available.',
+      );
+    }
 
     const conversationRef = db.collection('conversations').doc(conversationId);
     const operationRef = db
@@ -1153,19 +1163,15 @@ export const sendAdminSupportReply = callableHttps.onCall(
 
       const conversation = conversationSnapshot.data() as Record<string, any>;
       const operation = operationSnapshot.data() as Record<string, any>;
+      // The administrator who answered last. It is empty while nobody has
+      // answered the thread yet — the thread is still a valid support
+      // channel, and every administrator of the platform may answer it.
       const adminUid = String(operation.adminUid || '').trim();
-      if (!adminUid) {
-        throw new functions.https.HttpsError(
-          'failed-precondition',
-          'This administrator conversation is malformed.',
-        );
-      }
       if (
-        !mappedAdminSupportConversationMatches({
+        !supportOperationMatchesConversation({
           conversationId,
           conversation,
           operation,
-          adminUid,
         })
       ) {
         throw new functions.https.HttpsError(
@@ -1192,25 +1198,6 @@ export const sendAdminSupportReply = callableHttps.onCall(
         );
       }
 
-      // The mapped administrator has to be live. A reply which was written
-      // after a demotion would stay in a channel which nobody can answer.
-      const adminSnapshot = await transaction.get(
-        db.collection('users').doc(adminUid),
-      );
-      if (
-        !canActAsAdmin({
-          exists: adminSnapshot.exists,
-          registrationCompleted: adminSnapshot.get('registrationCompleted'),
-          isActive: adminSnapshot.get('isActive'),
-          role: adminSnapshot.get('role'),
-        })
-      ) {
-        throw new functions.https.HttpsError(
-          'permission-denied',
-          'The administrator for this conversation is no longer available.',
-        );
-      }
-
       const unreadValue = conversationSnapshot.get('unreadCount');
       const unread: Record<string, number> = {};
       if (
@@ -1234,35 +1221,41 @@ export const sendAdminSupportReply = callableHttps.onCall(
       // The durable delivery operation is created together with the message.
       // A retry of the same request then finds it and can repair a failed
       // in-app notification or a failed device push.
-      if (replyNotificationOperationSnapshot.exists) {
-        const existingReplyOperation = replyNotificationOperationSnapshot.data() as Record<
-          string,
-          any
-        >;
-        if (
-          String(existingReplyOperation.messageId || '') !== messageId ||
-          String(existingReplyOperation.conversationId || '') !== conversationId ||
-          String(existingReplyOperation.recipientId || '') !== adminUid ||
-          String(existingReplyOperation.sourceAuthorUid || '') !== targetUid ||
-          String(existingReplyOperation.sourceRecipientUid || '') !== adminUid ||
-          String(existingReplyOperation.notificationId || '') !==
-            supportReplyNotificationId(conversationId, messageId)
-        ) {
-          throw new functions.https.HttpsError(
-            'failed-precondition',
-            'The support-reply notification operation is malformed.',
+      //
+      // It belongs to the administrator who answered last. A thread which
+      // nobody has answered yet has no such administrator; every
+      // administrator is notified directly instead.
+      if (adminUid) {
+        if (replyNotificationOperationSnapshot.exists) {
+          const existingReplyOperation = replyNotificationOperationSnapshot.data() as Record<
+            string,
+            any
+          >;
+          if (
+            String(existingReplyOperation.messageId || '') !== messageId ||
+            String(existingReplyOperation.conversationId || '') !== conversationId ||
+            String(existingReplyOperation.recipientId || '') !== adminUid ||
+            String(existingReplyOperation.sourceAuthorUid || '') !== targetUid ||
+            String(existingReplyOperation.sourceRecipientUid || '') !== adminUid ||
+            String(existingReplyOperation.notificationId || '') !==
+              supportReplyNotificationId(conversationId, messageId)
+          ) {
+            throw new functions.https.HttpsError(
+              'failed-precondition',
+              'The support-reply notification operation is malformed.',
+            );
+          }
+        } else {
+          transaction.set(
+            replyNotificationOperationRef,
+            adminSupportReplyOperationData({
+              adminUid,
+              targetUid,
+              conversationId,
+              messageId,
+            }),
           );
         }
-      } else {
-        transaction.set(
-          replyNotificationOperationRef,
-          adminSupportReplyOperationData({
-            adminUid,
-            targetUid,
-            conversationId,
-            messageId,
-          }),
-        );
       }
 
       if (messageSnapshot.exists) {
@@ -1331,12 +1324,33 @@ export const sendAdminSupportReply = callableHttps.onCall(
       // A failed notification must not make the support target believe that
       // the stored message was lost, so delivery errors do not fail the
       // callable.
-      await deliverSupportReplyNotification({
-        adminUid: result.adminUid,
-        targetUid,
-        conversationId,
-        messageId,
-      });
+      if (result.adminUid) {
+        await deliverSupportReplyNotification({
+          adminUid: result.adminUid,
+          targetUid,
+          conversationId,
+          messageId,
+        });
+        // Every other administrator of the platform answers in the same
+        // thread, so they are told about the reply as well.
+        await notifyAll(
+          liveAdmins.filter((uid) => uid !== result.adminUid),
+          'StayServe Support',
+          'You have a new support reply.',
+          'newMessage',
+          { conversationId, messageId },
+        );
+      } else {
+        // Nobody has answered the thread yet, so every administrator is
+        // notified directly.
+        await notifyAll(
+          liveAdmins,
+          'StayServe Support',
+          'You have a new support reply.',
+          'newMessage',
+          { conversationId, messageId },
+        );
+      }
     } catch (error) {
       console.error('Could not deliver the support-reply notification:', error);
     }

@@ -101,6 +101,12 @@ const {
   supportReplyNotificationId,
 } = require(path.join(ROOT, 'lib', 'adminMessaging.js'));
 const {
+  startSupportConversation,
+} = require(path.join(ROOT, 'lib', 'support.js'));
+const {
+  supportConversationId,
+} = require(path.join(ROOT, 'lib', 'adminSupport.js'));
+const {
   getRoomReviews,
   deleteAnyRoomReview,
   reviewNotificationId,
@@ -9643,6 +9649,327 @@ async function testSupportRepliesUseTheTrustedRoute() {
   );
 }
 
+async function testTenantCanWriteToTheSupportTeam() {
+  section('a student and an owner can write to the support team');
+
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('admin-2', 'admin');
+  await seedUser('student-1', 'student');
+  await seedUser('owner-1', 'owner');
+
+  const adminIdentity = 'adminIdentities/support/profile';
+
+  const started = await invoke(
+    startSupportConversation,
+    {
+      content: 'I cannot see my booking.',
+      subject: 'Booking question',
+      requestId: 'support-start-1',
+    },
+    'student-1',
+  );
+  check('the support message is accepted', started.success, true);
+  check(
+    'the support thread belongs to the account which asked for help',
+    started.conversationId,
+    supportConversationId('student-1'),
+  );
+
+  const conversation = await db
+    .collection('conversations')
+    .doc(started.conversationId)
+    .get();
+  check(
+    'the support thread names the opaque administrator',
+    conversation.get('adminId'),
+    adminIdentity,
+  );
+  check(
+    'the support thread contains the account and the administrator',
+    conversation.get('participantIds'),
+    [adminIdentity, 'student-1'],
+  );
+  check(
+    'the support thread keeps the subject of the question',
+    conversation.get('subject'),
+    'Booking question',
+  );
+  check(
+    'the support thread is server-owned',
+    conversation.get('createdByServer'),
+    true,
+  );
+
+  const message = await db
+    .collection('conversations')
+    .doc(started.conversationId)
+    .collection('messages')
+    .doc(started.messageId)
+    .get();
+  check('the message names the account as the sender', message.get('senderId'), 'student-1');
+  check(
+    'the message names the opaque administrator as the receiver',
+    message.get('receiverId'),
+    adminIdentity,
+  );
+  check(
+    'the message does not carry an administrator marker',
+    message.get('adminVerified') == null,
+    true,
+  );
+
+  // Nobody has answered the thread yet. The account may open it right away:
+  // the support team answers as a team, so the platform only needs **one**
+  // live administrator.
+  const unansweredDetails = await invoke(
+    getConversationInteractionDetails,
+    { conversationId: started.conversationId },
+    'student-1',
+  );
+  check(
+    'the account can open its support thread before anybody answered',
+    unansweredDetails.success,
+    true,
+  );
+  check(
+    'the peer of the account is the support team',
+    unansweredDetails.peerName,
+    'StayServe Admin',
+  );
+
+  const retried = await invoke(
+    startSupportConversation,
+    {
+      content: 'I cannot see my booking.',
+      subject: 'Booking question',
+      requestId: 'support-start-1',
+    },
+    'student-1',
+  );
+  check('the retry of the question is idempotent', retried.alreadySent, true);
+  check(
+    'the retry did not create a second message',
+    (
+      await db
+        .collection('conversations')
+        .doc(started.conversationId)
+        .collection('messages')
+        .get()
+    ).size,
+    1,
+  );
+
+  // Every administrator of the platform sees the question.
+  for (const adminUid of ['admin-1', 'admin-2']) {
+    const inbox = await invoke(listAdminSupportConversations, {}, adminUid);
+    check(
+      `the administrator ${adminUid} discovers the support thread`,
+      inbox.conversationIds,
+      [started.conversationId],
+    );
+    const notifications = await db
+      .collection('notifications')
+      .where('userId', '==', adminUid)
+      .get();
+    check(
+      `the administrator ${adminUid} is told about the question`,
+      notifications.size,
+      1,
+    );
+  }
+
+  // Another administrator answers in the same thread.
+  const answered = await invoke(
+    sendAdminMessage,
+    {
+      userId: 'student-1',
+      content: 'We are looking into it.',
+      requestId: 'support-answer-1',
+      conversationId: started.conversationId,
+    },
+    'admin-2',
+  );
+  check(
+    'the second administrator answers in the same thread',
+    answered.conversationId,
+    started.conversationId,
+  );
+  check(
+    'the thread holds the question and the answer',
+    (
+      await db
+        .collection('conversations')
+        .doc(started.conversationId)
+        .collection('messages')
+        .get()
+    ).size,
+    2,
+  );
+
+  // The account and every administrator may open the thread.
+  const tenantDetails = await invoke(
+    getConversationInteractionDetails,
+    { conversationId: started.conversationId },
+    'student-1',
+  );
+  check('the account can open its own support thread', tenantDetails.success, true);
+  check(
+    'the peer of the account is the support team',
+    tenantDetails.peerName,
+    'StayServe Admin',
+  );
+  const adminDetails = await invoke(
+    getConversationInteractionDetails,
+    { conversationId: started.conversationId },
+    'admin-1',
+  );
+  check('every administrator can open the support thread', adminDetails.success, true);
+  check(
+    'the peer of an administrator is the account which asked for help',
+    adminDetails.peerId,
+    'student-1',
+  );
+
+  const reply = await invoke(
+    sendAdminSupportReply,
+    {
+      conversationId: started.conversationId,
+      content: 'Any update?',
+      requestId: 'support-follow-up-1',
+    },
+    'student-1',
+  );
+  check('the account can answer in its own support thread', reply.success, true);
+
+  // An owner uses the same channel and gets their own thread.
+  const ownerStarted = await invoke(
+    startSupportConversation,
+    {
+      content: 'Please help with my room.',
+      requestId: 'support-start-owner-1',
+    },
+    'owner-1',
+  );
+  check('an owner can write to the support team', ownerStarted.success, true);
+  check(
+    'the owner has their own thread',
+    ownerStarted.conversationId,
+    supportConversationId('owner-1'),
+  );
+
+  // A foreign thread is never written into.
+  const foreign = await invoke(
+    startSupportConversation,
+    {
+      content: 'Hello there.',
+      requestId: 'support-start-foreign-1',
+      conversationId: started.conversationId,
+    },
+    'owner-1',
+  );
+  check(
+    'a foreign thread is never written into',
+    foreign.conversationId,
+    supportConversationId('owner-1'),
+  );
+
+  // A banned account cannot write to the support team.
+  await db.collection('users').doc('student-2').set(profile('student-2', 'student', false));
+  await expectDenied(
+    'a banned account cannot write to the support team',
+    () =>
+      invoke(
+        startSupportConversation,
+        {
+          content: 'Hello?',
+          requestId: 'support-start-banned-1',
+        },
+        'student-2',
+      ),
+    'permission-denied',
+  );
+
+  // An account without a verified contact cannot write to the support team.
+  const originalGetUser = auth.getUser;
+  auth.getUser = async (uid) => ({
+    uid,
+    email: `${uid}@example.test`,
+    emailVerified: false,
+    phoneNumber: null,
+    customClaims: {},
+    providerData: [{ providerId: 'password' }],
+  });
+  await seedUser('student-3', 'student');
+  await expectDenied(
+    'an account without a verified contact cannot write to the support team',
+    () =>
+      invoke(
+        startSupportConversation,
+        {
+          content: 'Hello?',
+          requestId: 'support-start-unverified-1',
+        },
+        'student-3',
+      ),
+    'permission-denied',
+  );
+
+  // A verified email address is a contact as well.
+  auth.getUser = async (uid) => ({
+    uid,
+    email: `${uid}@example.test`,
+    emailVerified: true,
+    phoneNumber: null,
+    customClaims: {},
+    providerData: [{ providerId: 'password' }],
+  });
+  const emailOnly = await invoke(
+    startSupportConversation,
+    {
+      content: 'Hello from a verified email address.',
+      requestId: 'support-start-email-1',
+    },
+    'student-3',
+  );
+  check(
+    'an account with a verified email address can write to the support team',
+    emailOnly.success,
+    true,
+  );
+  auth.getUser = originalGetUser;
+
+  // An empty message is refused.
+  await expectDenied(
+    'an empty support message is refused',
+    () =>
+      invoke(
+        startSupportConversation,
+        {
+          content: '   ',
+          requestId: 'support-start-empty-1',
+        },
+        'student-1',
+      ),
+    'invalid-argument',
+  );
+
+  // An administrator may not use the tenant route.
+  await expectDenied(
+    'an administrator cannot open a tenant support thread',
+    () =>
+      invoke(
+        startSupportConversation,
+        {
+          content: 'Hello?',
+          requestId: 'support-start-admin-1',
+        },
+        'admin-1',
+      ),
+    'permission-denied',
+  );
+}
+
 async function testLegacyAdminUnreadCounterSurvivesTheConversion() {
   section('a legacy administrator unread counter survives the conversion');
 
@@ -10334,9 +10661,9 @@ async function testAdminMessagingAndReviewDeletion() {
     'admin-2',
   );
   check(
-    'an unmapped administrator does not discover the support conversation',
+    'every administrator discovers the support conversation',
     otherAdministratorInbox.conversationIds,
-    [],
+    [sent.conversationId],
   );
   await expectDenied(
     'a tenant cannot list the administrator support inbox',
@@ -10350,15 +10677,15 @@ async function testAdminMessagingAndReviewDeletion() {
       'student-1': 3,
     },
   });
-  await expectDenied(
-    'an unmapped administrator cannot clear the support unread counter',
-    () =>
-      invoke(
-        markAdminSupportConversationRead,
-        { conversationId: sent.conversationId },
-        'admin-2',
-      ),
-    'permission-denied',
+  const otherAdministratorReadReceipt = await invoke(
+    markAdminSupportConversationRead,
+    { conversationId: sent.conversationId },
+    'admin-2',
+  );
+  check(
+    'another administrator can clear the support unread counter',
+    otherAdministratorReadReceipt.success,
+    true,
   );
   const readReceipt = await invoke(
     markAdminSupportConversationRead,
@@ -12393,6 +12720,7 @@ async function main() {
   await testIncompleteRegistrationRollback();
   await testSupportRepliesUseTheTrustedRoute();
   await testLegacyAdminUnreadCounterSurvivesTheConversion();
+  await testTenantCanWriteToTheSupportTeam();
   await testSupportReplyNotificationDeliveryIsRetryable();
   await testDraftListingsArePublishedByTheServer();
   await testAtomicOwnerListingEdit();

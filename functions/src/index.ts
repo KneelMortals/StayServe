@@ -365,6 +365,10 @@ export {
   markAdminSupportConversationRead,
 } from './adminMessaging';
 
+// The support channel of a student or a room owner. The thread, the sender
+// and the receiver are written only by the server.
+export { startSupportConversation } from './support';
+
 // Notification content and deletion are server-owned. Clients may only
 // update the read bookkeeping of their own notification.
 export { deleteNotification } from './notifications';

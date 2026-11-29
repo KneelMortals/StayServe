@@ -6,6 +6,7 @@ import '../../../../core/index.dart';
 import '../../../../../models/room_model.dart';
 import '../../../../../services/user_location_provider.dart';
 import '../../../notifications/presentation/widgets/notification_bell.dart';
+import '../../../messaging/presentation/widgets/messages_button.dart';
 import '../providers/student_providers.dart';
 
 class StudentHomeScreen extends ConsumerWidget {
@@ -40,6 +41,9 @@ class StudentHomeScreen extends ConsumerWidget {
             onPressed: () => context.go('/student/requests'),
           ),
           const NotificationBell(),
+          // The messages of the student: the chats with the owners and the
+          // thread of the support team.
+          const MessagesButton(route: '/student/messages'),
         ],
       ),
       body: RefreshIndicator(
@@ -74,7 +78,10 @@ class StudentHomeScreen extends ConsumerWidget {
                     message: 'No rooms have been listed yet. Check back soon.',
                   );
                 }
-                return _RoomList(rooms: rooms.take(6).toList(), location: location);
+                return _RoomList(
+                  rooms: rooms.take(6).toList(),
+                  location: location,
+                );
               },
             ),
           ],
@@ -88,22 +95,30 @@ class StudentHomeScreen extends ConsumerWidget {
       onTap: () => context.push('/student/search'),
       borderRadius: BorderRadius.circular(AppBorderRadius.lg),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.md),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.md,
+        ),
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surface,
           borderRadius: BorderRadius.circular(AppBorderRadius.lg),
-          border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+          border: Border.all(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
         ),
         child: Row(
           children: [
-            Icon(Icons.search, color: Theme.of(context).colorScheme.onSurfaceVariant),
+            Icon(
+              Icons.search,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             const SizedBox(width: AppSpacing.sm),
             Expanded(
               child: Text(
                 'Search for rooms...',
                 style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ),
           ],
@@ -112,7 +127,11 @@ class StudentHomeScreen extends ConsumerWidget {
     );
   }
 
-  Widget _buildSectionHeader(BuildContext context, String title, VoidCallback onSeeAll) {
+  Widget _buildSectionHeader(
+    BuildContext context,
+    String title,
+    VoidCallback onSeeAll,
+  ) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -176,8 +195,9 @@ class StudentHomeScreen extends ConsumerWidget {
             onTap: () {
               // The filter is written to the shared state first, so the
               // search screen opens with it already applied.
-              ref.read(roomSearchFiltersProvider.notifier).state =
-                  filter.apply(ref.read(roomSearchFiltersProvider));
+              ref.read(roomSearchFiltersProvider.notifier).state = filter.apply(
+                ref.read(roomSearchFiltersProvider),
+              );
               context.push('/student/search');
             },
           );
@@ -244,7 +264,11 @@ class _EmptyRow extends StatelessWidget {
       child: Center(
         child: Column(
           children: [
-            Icon(Icons.meeting_room_outlined, size: 48, color: theme.colorScheme.outline),
+            Icon(
+              Icons.meeting_room_outlined,
+              size: 48,
+              color: theme.colorScheme.outline,
+            ),
             const SizedBox(height: AppSpacing.sm),
             Text(
               message,

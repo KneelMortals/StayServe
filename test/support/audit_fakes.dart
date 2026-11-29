@@ -227,6 +227,18 @@ class FakeConversationRepository extends ConversationRepository {
   Future<void> markConversationRead(String conversationId) async {}
 
   @override
+  Future<SupportConversationResult> startSupportConversation({
+    required String content,
+    String subject = '',
+    String? conversationId,
+  }) async {
+    return const SupportConversationResult(
+      conversationId: 'SUPPORT-1',
+      messageId: 'MESSAGE-1',
+    );
+  }
+
+  @override
   Future<ConversationOpenResult> openConversation(
     String otherUserId, {
     String? roomId,

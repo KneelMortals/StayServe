@@ -905,16 +905,21 @@ service cloud.firestore {
     }
 
     // The real administrator uid is kept in a server-only operation so the
-    // tenant-readable conversation can use an opaque support identity. The
-    // mapped administrator may still read their own support channel.
-    function isMappedAdminSupportAdmin(conversationId) {
+    // tenant-readable conversation can use an opaque support identity.
+    //
+    // Every **live** administrator of the platform may read every support
+    // channel: the support team answers as a team, and an administrator who
+    // answers a message of somebody else has to see the whole thread. The
+    // operation still has to name the account which asked for help, so a
+    // malformed channel is never exposed.
+    function isAdminSupportAdminReader(conversationId) {
       let conversation = get(/databases/$(database)/documents/conversations/$(conversationId));
       let operation = get(/databases/$(database)/documents/adminSupportConversationOperations/$(conversationId));
       return request.auth != null &&
         isAdmin() &&
         conversation.data.get('conversationType', '') == 'adminSupport' &&
+        conversation.data.get('adminId', '') == 'adminIdentities/support/profile' &&
         operation.data.get('conversationId', '') == conversationId &&
-        operation.data.get('adminUid', '') == request.auth.uid &&
         operation.data.get('adminIdentity', '') == conversation.data.get('adminId', '') &&
         operation.data.get('targetUid', '') in conversation.data.get('participantIds', []);
     }
@@ -927,6 +932,45 @@ service cloud.firestore {
       return !exists(/databases/$(database)/documents/conversations/$(conversationId)) ||
         conversation.data.get('conversationType', '') != 'adminSupport' ||
         conversation.data.get('adminId', '') == 'adminIdentities/support/profile';
+    }
+
+    // The same check as `isOpaqueAdminSupportConversation`, but for the data
+    // of a document instead of its id.
+    //
+    // A `get()` with the wildcard of a **top-level** collection is an
+    // evaluation error in a list operation — the wildcard is not a concrete
+    // path there. The list rule therefore reads the candidate document
+    // itself instead of fetching it again.
+    function isOpaqueAdminSupportConversationData(conversationData) {
+      return conversationData == null ||
+        conversationData.get('conversationType', '') != 'adminSupport' ||
+        conversationData.get('adminId', '') == 'adminIdentities/support/profile';
+    }
+
+    // Whether the server is still moving a legacy support channel to the
+    // opaque identity. Like the check above, the list rule reads the data of
+    // the candidate document.
+    function isAdminSupportPrivacyMigrationInProgressData(conversationData) {
+      return conversationData != null &&
+        conversationData.get('privacyMigrationInProgress', false) == true;
+    }
+
+    // Whether a live administrator may read the support channel
+    // [conversationId] whose data is [conversationData].
+    //
+    // The durable mapping is read with a **concrete** id, because a `get()`
+    // with the wildcard of the collection is an evaluation error in a list
+    // operation.
+    function isAdminSupportAdminReaderFor(conversationId, conversationData) {
+      let operation = get(/databases/$(database)/documents/adminSupportConversationOperations/$(conversationId));
+      return request.auth != null &&
+        isAdmin() &&
+        conversationData != null &&
+        conversationData.get('conversationType', '') == 'adminSupport' &&
+        conversationData.get('adminId', '') == 'adminIdentities/support/profile' &&
+        operation.data.get('conversationId', '') == conversationId &&
+        operation.data.get('adminIdentity', '') == conversationData.get('adminId', '') &&
+        operation.data.get('targetUid', '') in conversationData.get('participantIds', []);
     }
 
     // Whether this conversation is an administrator-support channel.
@@ -958,14 +1002,19 @@ service cloud.firestore {
         (
           resource == null ||
           request.auth.uid in resource.data.get('participantIds', []) ||
-          isMappedAdminSupportAdmin(conversationId)
+          isAdminSupportAdminReader(conversationId)
         );
+      // The "Messages" section of the student, of the owner and of the
+      // administrator lists the conversations of the account. A list has to
+      // work with the data of the candidate document: a `get()` with the
+      // wildcard of the collection is an evaluation error here and would
+      // refuse the whole list.
       allow list: if isLiveRegisteredAccount() &&
-        isOpaqueAdminSupportConversation(conversationId) &&
-        !isAdminSupportPrivacyMigrationInProgress(conversationId) &&
+        isOpaqueAdminSupportConversationData(resource.data) &&
+        !isAdminSupportPrivacyMigrationInProgressData(resource.data) &&
         (
           request.auth.uid in resource.data.get('participantIds', []) ||
-          isMappedAdminSupportAdmin(conversationId)
+          isAdminSupportAdminReaderFor(resource.id, resource.data)
         );
 
       // The support-channel markers are server-owned. They identify the
@@ -1044,7 +1093,7 @@ service cloud.firestore {
         (
           request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId))
             .data.get('participantIds', []) ||
-          isMappedAdminSupportAdmin(conversationId)
+          isAdminSupportAdminReader(conversationId)
         );
 
       // In an administrator-support conversation, the administrator may not
@@ -1073,7 +1122,7 @@ service cloud.firestore {
         isOpaqueAdminSupportConversation(conversationId) &&
         !isAdminSupportConversation(conversationId) &&
         !isAdminSupportAdmin() &&
-        !isMappedAdminSupportAdmin(conversationId) &&
+        !isAdminSupportAdminReader(conversationId) &&
         !isAdminSupportPrivacyMigrationInProgress(conversationId) &&
         get(/databases/$(database)/documents/conversations/$(conversationId))
           .data.get('deletionInProgress', false) != true &&
