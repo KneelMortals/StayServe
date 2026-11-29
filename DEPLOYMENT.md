@@ -433,6 +433,61 @@ that: instead of claiming "we sent you a code" it shows a warning banner
 ("We could not deliver the email/SMS") with a retry button, so a user is
 never left waiting for a message that was never sent.
 
+### 4.3 Firebase Dynamic Links
+
+Firebase shut the **Dynamic Links** service down on 25 August 2025. Three
+Authentication features were affected by the shutdown:
+
+1. the email-link sign-in of a mobile app (the passwordless mail with the
+   "Continue" link),
+2. the OAuth flow of an Android app which uses an old version of the
+   Authentication SDK,
+3. the OAuth support of a Cordova web app.
+
+**StayServe uses none of them.** The app signs in with an email and a
+**password**; the mail with a code comes from the own Cloud Functions and
+carries no link at all. The Android app pins the Firebase Authentication
+SDK **23.1.0**, which replaced the dynamic-link OAuth flow with
+`startActivityForSignInWithProvider`, and the iOS app uses the
+`FIROAuthProvider` of the native SDK. The app is a Flutter app and has no
+Cordova part.
+
+The project itself confirms this:
+
+| What | State |
+|---|---|
+| the email provider | `passwordRequired: true` — the passwordless email-link provider is **not** enabled |
+| the accounts of the project | 7 real accounts, **none** of them signed in with an email link |
+| the email-action domain | `mobileLinksConfig` is empty — no dynamic-link domain |
+| the password-reset link | `https://<project>.firebaseapp.com/__/auth/action?mode=resetPassword&…` — a hosted action handler, **not** a `page.link` URL, and it answers with HTTP 200 |
+
+The check is automated and can be repeated at any time:
+
+```bash
+node tools/check_dynamic_links.mjs
+```
+
+The script reads the sources, the configuration of the project, the
+accounts and the password-reset link of the project, and it exits with an
+error when something depends on a dynamic link. The Dart test
+`test/dynamic_links_test.dart` makes sure that no dynamic link comes back
+into the app.
+
+> **The setting `mobileLinksConfig.domain` cannot be written yet.** The
+> Identity Platform only accepts a domain whose DNS is verified, and the
+> records of `stayserve.co.in` are not added at the registrar yet (see
+> section 9). The setting is only needed for the passwordless email-link
+> sign-in, which the app does not use — the password reset works through
+> the hosted action handler.
+
+> **Should the passwordless email sign-in ever be added**, it must not use
+> Dynamic Links. The mail then carries an **Action Link** (Firebase
+> Dynamic Links → App Links / Universal Links), the project needs an
+> `actionHandlerSettings` with the domain of the app, and
+> `mobileLinksConfig.domain` has to point to a Hosting or a verified custom
+> domain. The code-based mail of the own Cloud Functions is the simpler
+> path and is what the app uses today.
+
 ---
 
 ## 5. Firestore rules
@@ -1279,31 +1334,44 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
     window from reopening. An old client can therefore no longer save an exact
     public location or create a conversation directly. Distribution should
     require a current client version before old builds are retired.
-10. **A live mailbox bearer token was committed in `.mail_inbox.json`.** The
+10. **The warning about Firebase Dynamic Links does not apply to this
+    project.** Firebase shut the Dynamic Links service down on 25 August 2025
+    and warns about the email-link sign-in of a mobile app, the OAuth flow of
+    an Android app with an old Authentication SDK and the OAuth support of a
+    Cordova web app. StayServe uses none of them: the sign-in is an email and
+    a **password**, the mail with a code comes from the own Cloud Functions,
+    the Android app pins the Authentication SDK 23.1.0 (which uses
+    `startActivityForSignInWithProvider`), the app has no Cordova part and
+    no account of the project ever signed in with an email link. The
+    password-reset link is the hosted action handler of the project and
+    answers with HTTP 200. `node tools/check_dynamic_links.mjs` proves all
+    of this and `test/dynamic_links_test.dart` keeps it true — the details
+    are in section 4.3.
+11. **A live mailbox bearer token was committed in `.mail_inbox.json`.** The
     file has been deleted and is git-ignored, but the token is still valid at
     the mail provider: **rotate/revoke it there.** Anyone who read the old
     repository can read the OTP inbox until it is revoked.
-11. **The stricter rules and legacy backfills are live.** All five production
+12. **The stricter rules and legacy backfills are live.** All five production
     profiles are active and registration-complete. The two pre-existing
     listings received the server-owned `status` / `currentOccupancy` values,
     and both now have exactly one matching private location. A newly created
     legacy-shaped profile would still need the documented backfill or the
     temporary legacy window, but there is no remaining production profile in
     that state.
-12. **The new Firestore rules and all 43 Cloud Functions are deployed.** The
+13. **The new Firestore rules and all 43 Cloud Functions are deployed.** The
     deployed Firestore and Storage rules match the tested local files, every
     function is `ACTIVE` on Node.js 22, and the complete private-location
     verification reports `publicExactRemaining = 0`. The `onRoomCreated`
     trigger must remain deployed: it assigns the server-owned listing
     defaults and the immutable listing generation.
-13. **The code of the Firebase Auth phone provider carries the technical name
+14. **The code of the Firebase Auth phone provider carries the technical name
     of the project.** The template of Google is read only, so a sideloaded
     build receives `… your verification code for myfirstapp-fa30f52b`. The
     build which is installed from Google Play receives the name of the Play
     listing, and the backend sends `<code> is your StayServe login OTP.` as
     soon as a sender is configured. The three ways out are listed in
     §4.1 ("The wording of the phone code").
-14. **The page of Google after "Continue with Google" names the web address
+15. **The page of Google after "Continue with Google" names the web address
     of the project.** It says "Sign in to continue to
     myfirstapp-fa30f52b.firebaseapp.com", because that is the `authDomain`
     of the app. The page belongs to Google, but the name behind the text is
