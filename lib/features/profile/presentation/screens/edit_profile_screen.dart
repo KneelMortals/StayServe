@@ -306,8 +306,11 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                       maxLength: AppValidators.maxNameLength,
                     ),
                     const SizedBox(height: AppSpacing.lg),
+                    // The sign-in details are written in the words of the
+                    // product. The service which confirmed an address is
+                    // never named in the interface.
                     Text(
-                      'Verified sign-in methods',
+                      'Sign-in details',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: AppSpacing.sm),
@@ -328,8 +331,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                         ),
                         subtitle: Text(
                           profile.phoneVerified
-                              ? 'Phone number verified'
-                              : 'A verified phone is required for services',
+                              ? 'Your phone number is confirmed'
+                              : 'Confirm your phone number to use the services',
                         ),
                         trailing: profile.phoneVerified
                             ? null
@@ -359,8 +362,8 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                         ),
                         subtitle: Text(
                           profile.emailVerified
-                              ? 'Email address verified'
-                              : 'You can add a verified email later',
+                              ? 'Your email address is confirmed'
+                              : 'You can add an email address later',
                         ),
                         trailing: profile.emailVerified
                             ? null
@@ -387,7 +390,7 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                         title: const Text('Google account'),
                         subtitle: Text(
                           googleLinked
-                              ? 'Google account verified'
+                              ? 'Linked — sign in faster with Google'
                               : 'Not linked — sign in faster with Google',
                         ),
                         trailing: googleLinked

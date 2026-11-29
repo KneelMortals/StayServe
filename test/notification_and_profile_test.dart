@@ -230,6 +230,53 @@ void main() {
       expect(find.text('HOME'), findsNothing);
     });
 
+    testWidgets('the screen does not name the sign-in technology', (
+      tester,
+    ) async {
+      final controller = _WorkingProfileController();
+      final router = buildRouter();
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authControllerProvider.overrideWith(() => controller),
+            currentUserProvider.overrideWithValue(
+              MockUser(uid: 'student-1', email: 'asha@example.com'),
+            ),
+            authSessionProvider.overrideWith(
+              (ref) => Stream.value(
+                AuthSession(
+                  user: MockUser(uid: 'student-1', email: 'asha@example.com'),
+                  profile: _profile().copyWith(emailVerified: true),
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      router.push('/student/profile/edit');
+      await tester.pumpAndSettle();
+
+      // The profile speaks in the words of the product. The service which
+      // confirmed an address is never named.
+      for (final wording in [
+        'Phone number verified',
+        'Google account verified',
+        'Firebase',
+        'OpenID Connect',
+      ]) {
+        expect(find.textContaining(wording), findsNothing);
+      }
+
+      // The state of the address is still shown.
+      expect(find.text('Your phone number is confirmed'), findsOneWidget);
+      expect(find.text('Your email address is confirmed'), findsOneWidget);
+    });
+
     testWidgets('a successful update says so', (tester) async {
       final controller = _WorkingProfileController();
       final router = buildRouter();
