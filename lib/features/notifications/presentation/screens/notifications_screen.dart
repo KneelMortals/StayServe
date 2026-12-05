@@ -18,6 +18,10 @@ class NotificationsScreen extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Notifications'),
+        // The screen is opened with `context.go(...)`, which replaces the
+        // navigation stack — without this button there was no way out of
+        // the screen on an iPhone.
+        leading: const PreviousPageButton(),
         actions: [
           TextButton(
             onPressed: () async {
@@ -53,7 +57,8 @@ class NotificationsScreen extends ConsumerWidget {
             return const EmptyState(
               icon: Icons.notifications_none,
               title: 'No Notifications',
-              message: 'You will be notified here about requests, messages and invoices.',
+              message:
+                  'You will be notified here about requests, messages and invoices.',
             );
           }
 
@@ -202,7 +207,9 @@ class _NotificationTile extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          AppFormatters.formatRelativeTime(notification.createdAt),
+                          AppFormatters.formatRelativeTime(
+                            notification.createdAt,
+                          ),
                           style: theme.textTheme.bodySmall,
                         ),
                       ],

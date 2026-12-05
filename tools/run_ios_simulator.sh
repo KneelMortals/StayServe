@@ -37,7 +37,7 @@ log() {
 cleanup() {
   log ""
   log "== the cleanup =="
-  node tools/ios_simulator_account.mjs delete --email "$EMAIL" >> "$REPORT" 2>&1 \
+  node tools/disposable_account.mjs delete --email "$EMAIL" >> "$REPORT" 2>&1 \
     || log "the disposable account could not be deleted: $EMAIL"
 }
 trap cleanup EXIT
@@ -112,16 +112,15 @@ xcrun simctl privacy "$UDID" grant location "$BUNDLE_ID" >> "$LOG" 2>&1 || true
 # ---------------------------------------------------------------------------
 log ""
 log "== the disposable account =="
-if ! node tools/ios_simulator_account.mjs create --email "$EMAIL" --password "$PASSWORD" >> "$LOG" 2>&1; then
+# The account is created with its role and — for a student and an owner —
+# with a **verified** phone number. The server accepts only a phone-backed
+# session as the proof of it, so the helper completes the challenge of a
+# test number.
+if ! node tools/disposable_account.mjs create --email "$EMAIL" --password "$PASSWORD" --role "$ROLE" >> "$LOG" 2>&1; then
   log "The disposable account could not be created — see $LOG."
   exit 1
 fi
 log "the account: $EMAIL"
-
-if [ "$ROLE" != "student" ]; then
-  node tools/ios_simulator_account.mjs role --email "$EMAIL" --role "$ROLE" >> "$LOG" 2>&1 \
-    || log "the role could not be set to $ROLE — see $LOG"
-fi
 
 # ---------------------------------------------------------------------------
 # 3. The walkthrough

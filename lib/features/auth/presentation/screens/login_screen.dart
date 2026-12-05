@@ -42,6 +42,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           password: _passwordController.text,
         );
 
+    // A successful sign-in sends the user to the home screen of the role,
+    // and the login screen is disposed with it. Reading the provider of a
+    // disposed widget throws ("Cannot use ref after the widget was
+    // disposed") — and the exception was visible in the log of the app.
+    if (!mounted) return;
+
     final state = ref.read(authControllerProvider);
     AppLogger.info(
       'The sign-in finished: hasError=${state.hasError}'

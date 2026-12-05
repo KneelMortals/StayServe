@@ -1,16 +1,37 @@
-// The disposable account of the iOS simulator run.
+// The disposable account of a device run.
 //
-// The walkthrough on the simulator signs in with a real account, so it needs
-// one. This script creates it before the run and deletes it afterwards —
-// nothing of the test stays in the production project.
+// The walkthrough on the simulator or on the emulator signs in with a real
+// account, so it needs one. This script creates it before the run and deletes
+// it afterwards — nothing of the test stays in the production project.
 //
-//   node tools/ios_simulator_account.mjs create --email a@b.c --password …
-//   node tools/ios_simulator_account.mjs role   --email a@b.c --role owner
-//   node tools/ios_simulator_account.mjs delete --email a@b.c
+//   node tools/disposable_account.mjs create --email a@b.c --password …
+//   node tools/disposable_account.mjs role   --email a@b.c --role owner
+//   node tools/disposable_account.mjs delete --email a@b.c
 //
 // The creation uses the public sign-up endpoint of the project (with the API
 // key of the Android app), everything else the admin endpoint of the
 // Identity Toolkit.
+//
+// ## The verified phone
+//
+// A student and an owner may not use the service without a verified phone
+// number, and the server accepts only a **proof** of it: a session which the
+// phone provider itself issued. A number which an administrator invents is
+// not a proof — the server rejects it.
+//
+// The project carries test phone numbers (see DEPLOYMENT.md, section 4.1),
+// so the challenge can be completed without a SIM: the code of a test number
+// is accepted by Firebase directly. The script therefore
+//
+//   1. signs the new account in with its password,
+//   2. requests the verification code of the test number,
+//   3. signs in with the number and the code, which **links** the phone
+//      provider to the account and returns a phone-backed token,
+//   4. hands that token to the server (syncAuthProfile), which records the
+//      proof and publishes the signed claims.
+//
+// The account is then exactly as verified as a real one — and it is deleted
+// together with its proof afterwards.
 //
 // The access token of the Firebase CLI is only valid for an hour. When it has
 // expired the script refreshes it itself with the refresh token of the CLI
@@ -25,6 +46,18 @@ import { execFileSync } from 'child_process';
 const PROJECT = 'myfirstapp-fa30f52b';
 const IDENTITY = 'https://identitytoolkit.googleapis.com/v1';
 const FIRESTORE = `https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents`;
+const FUNCTIONS = `https://us-central1-${PROJECT}.cloudfunctions.net`;
+
+// The test numbers of the project — see DEPLOYMENT.md, section 4.1. The
+// code of a test number is accepted by Firebase without a real SMS.
+const TEST_PHONE_NUMBERS = [
+  '+16505550100',
+  '+16505550101',
+  '+16505550102',
+  '+16505550103',
+  '+16505550104',
+];
+const TEST_PHONE_CODE = '123456';
 
 // The OAuth client of the Firebase CLI — it is public and it is the same one
 // in every installation of the CLI.
@@ -57,6 +90,20 @@ async function json(url, options = {}) {
 
 function authHeaders(token) {
   return { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+}
+
+/// The path of a document **relative** to the root of the database.
+///
+/// The REST API answers with the full name of a document
+/// ("projects/…/databases/(default)/documents/…/…"), and that name cannot
+/// be appended to the address of the database — the request fails with
+/// "400 Bad Request" and the document stays. The relative path is the part
+/// after "/documents/".
+function relativePath(fullName) {
+  const marker = '/documents/';
+  const name = String(fullName || '');
+  const index = name.indexOf(marker);
+  return index === -1 ? name : name.slice(index + marker.length);
 }
 
 /// The access token of the Firebase CLI — refreshed when it is old.
@@ -151,6 +198,104 @@ async function findUid(token, email) {
   return match ? match.localId : '';
 }
 
+/// Completes the phone challenge of a test number and links the number.
+///
+/// The account signs in with its password first; the phone session is then
+/// **linked** to it. The token which comes back is a phone-backed one — the
+/// proof which the server accepts.
+async function linkTestPhone(email, password, phoneNumber) {
+  const key = apiKey();
+
+  const signIn = await json(
+    `${IDENTITY}/accounts:signInWithPassword?key=${key}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: true }),
+    },
+  );
+  if (signIn.status !== 200 || !signIn.body?.idToken) {
+    throw new Error(
+      `The account could not sign in (HTTP ${signIn.status}): ` +
+        JSON.stringify(signIn.body).slice(0, 300),
+    );
+  }
+
+  const sent = await json(
+    `${IDENTITY}/accounts:sendVerificationCode?key=${key}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phoneNumber }),
+    },
+  );
+  if (sent.status !== 200 || !sent.body?.sessionInfo) {
+    throw new Error(
+      `The verification code of the test number could not be requested ` +
+        `(HTTP ${sent.status}): ` +
+        JSON.stringify(sent.body).slice(0, 300),
+    );
+  }
+
+  const linked = await json(
+    `${IDENTITY}/accounts:signInWithPhoneNumber?key=${key}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionInfo: sent.body.sessionInfo,
+        code: TEST_PHONE_CODE,
+        idToken: signIn.body.idToken,
+      }),
+    },
+  );
+  if (linked.status !== 200 || !linked.body?.idToken) {
+    throw new Error(
+      `The phone number could not be linked (HTTP ${linked.status}): ` +
+        JSON.stringify(linked.body).slice(0, 300),
+    );
+  }
+
+  const claims = JSON.parse(
+    Buffer.from(linked.body.idToken.split('.')[1], 'base64url').toString(),
+  );
+  if (String(claims?.firebase?.sign_in_provider || '') !== 'phone') {
+    throw new Error(
+      'The linked session is not a phone session — the server would not ' +
+        'accept it as a verified phone.',
+    );
+  }
+
+  return linked.body.idToken;
+}
+
+/// Hands the phone-backed token to the server.
+///
+/// The server records the proof of the phone number in its own document and
+/// publishes the signed claims — the very same way it does for a real user.
+async function recordThePhoneProof(idToken) {
+  const response = await json(`${FUNCTIONS}/syncAuthProfile`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ data: {} }),
+  });
+  if (response.status !== 200) {
+    throw new Error(
+      `The server did not accept the phone number (HTTP ${response.status}): ` +
+        JSON.stringify(response.body).slice(0, 300),
+    );
+  }
+  if (response.body?.result?.phoneVerified !== true) {
+    throw new Error(
+      'The server did not accept the phone number as verified. ' +
+        'The account has to complete the SMS challenge first.',
+    );
+  }
+}
+
 async function setRole(token, uid, role) {
   const claims = await json(
     `${IDENTITY}/projects/${PROJECT}/accounts:update`,
@@ -159,6 +304,10 @@ async function setRole(token, uid, role) {
       headers: authHeaders(token),
       body: JSON.stringify({
         localId: uid,
+        // The address of the disposable account is confirmed by the admin
+        // channel — the server does the same after the e-mail challenge.
+        // The profile then shows the state of a real account.
+        emailVerified: true,
         customAttributes: JSON.stringify({
           role,
           admin: role === 'admin',
@@ -184,6 +333,9 @@ async function setRole(token, uid, role) {
       ...fields,
       uid: { stringValue: uid },
       role: { stringValue: role },
+      roleClaimed: { booleanValue: true },
+      registrationCompleted: { booleanValue: true },
+      savedRooms: { arrayValue: { values: [] } },
       updatedAt: { timestampValue: new Date().toISOString() },
     },
   };
@@ -207,6 +359,23 @@ async function setRole(token, uid, role) {
   }
 }
 
+/// Deletes a document and complains when it does not work.
+///
+/// A silent failure leaves the data of the test in the production project —
+/// the whole point of the cleanup is that nothing stays behind.
+async function deleteDocument(token, documentPath) {
+  const response = await json(`${FIRESTORE}/${documentPath}`, {
+    method: 'DELETE',
+    headers: authHeaders(token),
+  });
+  if (response.status !== 200 && response.status !== 404) {
+    console.error(
+      `The document ${documentPath} could not be deleted ` +
+        `(HTTP ${response.status}).`,
+    );
+  }
+}
+
 /// Removes the data of the account from Firestore.
 ///
 /// The walkthrough leaves a profile, a support thread with one message and a
@@ -226,12 +395,9 @@ async function cleanUpData(token, uid) {
     { headers: authHeaders(token) },
   );
   for (const document of messages.body?.documents || []) {
-    const name = String(document.name || '');
+    const name = relativePath(document.name);
     if (name) {
-      await json(`${FIRESTORE}/${name}`, {
-        method: 'DELETE',
-        headers: authHeaders(token),
-      });
+      await deleteDocument(token, name);
     }
   }
 
@@ -241,25 +407,54 @@ async function cleanUpData(token, uid) {
     { headers: authHeaders(token) },
   );
   for (const document of notifications.body?.documents || []) {
-    const name = String(document.name || '');
+    const name = relativePath(document.name);
     if (name) {
-      await json(`${FIRESTORE}/${name}`, {
-        method: 'DELETE',
-        headers: authHeaders(token),
-      });
+      await deleteDocument(token, name);
     }
   }
 
-  // The thread itself, the server-only record of it and the profile.
+  // The notifications which the server created for the **administrators**
+  // when the message of the support thread was written.
+  //
+  // They belong to the real administrators of the platform, not to the
+  // disposable account — the filter by the user id does not find them. They
+  // carry the id of the thread, so they are found with a query on the nested
+  // field `data.conversationId`.
+  const adminNotifications = await json(
+    `${FIRESTORE}:runQuery`,
+    {
+      method: 'POST',
+      headers: authHeaders(token),
+      body: JSON.stringify({
+        structuredQuery: {
+          from: [{ collectionId: 'notifications' }],
+          where: {
+            fieldFilter: {
+              field: { fieldPath: 'data.conversationId' },
+              op: 'EQUAL',
+              value: { stringValue: supportId },
+            },
+          },
+        },
+      }),
+    },
+  );
+  for (const row of adminNotifications.body || []) {
+    const name = relativePath(row.document?.name);
+    if (name) {
+      await deleteDocument(token, name);
+    }
+  }
+
+  // The thread itself, the server-only record of it, the profile and the
+  // server-only proof of the phone number.
   for (const document of [
     `conversations/${supportId}`,
     `adminSupportConversationOperations/${supportId}`,
+    `phoneVerificationProofs/${uid}`,
     `users/${uid}`,
   ]) {
-    await json(`${FIRESTORE}/${document}`, {
-      method: 'DELETE',
-      headers: authHeaders(token),
-    });
+    await deleteDocument(token, document);
   }
 }
 
@@ -284,6 +479,7 @@ if (command === 'create') {
     console.error('The password needs at least six characters.');
     process.exit(1);
   }
+  const role = options.role || 'student';
   const result = await json(`${IDENTITY}/accounts:signUp?key=${apiKey()}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -300,8 +496,38 @@ if (command === 'create') {
     );
     process.exit(1);
   }
+  const uid = result.body.localId;
+
+  // The role and the registration state are server-owned facts. They are
+  // prepared through the admin channel, exactly like the server does it.
+  const token = await accessToken();
+  await setRole(token, uid, role);
+
+  // A student and an owner need a **verified** phone number. The server
+  // accepts only a phone-backed session as the proof of it, so the test
+  // number has to complete its challenge.
+  if (role === 'student' || role === 'owner') {
+    const phoneNumber =
+      options.phone ||
+      TEST_PHONE_NUMBERS[Math.floor(Math.random() * TEST_PHONE_NUMBERS.length)];
+    try {
+      const phoneToken = await linkTestPhone(
+        options.email,
+        password,
+        phoneNumber,
+      );
+      await recordThePhoneProof(phoneToken);
+    } catch (error) {
+      console.error(
+        'The verified phone could not be prepared: ' +
+          String(error && error.message ? error.message : error),
+      );
+      process.exit(1);
+    }
+  }
+
   console.log(options.email);
-  console.log(result.body.localId);
+  console.log(uid);
   process.exit(0);
 }
 
@@ -350,6 +576,8 @@ if (command === 'delete') {
 }
 
 console.error(
-  'Usage: node tools/ios_simulator_account.mjs create|role|delete --email …',
+  'Usage: node tools/disposable_account.mjs create|role|delete --email …\n' +
+    '  create --email … --password … [--role student|owner|admin] ' +
+    '[--phone +16505550100]',
 );
 process.exit(1);

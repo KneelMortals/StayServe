@@ -28,7 +28,13 @@ class HelpSupportScreen extends ConsumerWidget {
         .toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Help & Support')),
+      appBar: AppBar(
+        title: const Text('Help & Support'),
+        // The screen is opened from the profile with `context.go(...)`,
+        // which replaces the navigation stack — without this button there
+        // was no way out of the screen on an iPhone.
+        leading: const PreviousPageButton(),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(AppSpacing.md),
         children: [
@@ -103,8 +109,7 @@ class HelpSupportScreen extends ConsumerWidget {
             ...supportThreads.map(
               (conversation) => _SupportThreadTile(
                 conversation: conversation,
-                unread:
-                    conversation.getUnreadCountForViewer(currentUid) > 0,
+                unread: conversation.getUnreadCountForViewer(currentUid) > 0,
                 onTap: () => context.push(
                   Uri(
                     path: '/chat/${conversation.conversationId}',
@@ -195,9 +200,7 @@ class _SupportThreadTile extends StatelessWidget {
                     Text(
                       title,
                       style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: unread
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+                        fontWeight: unread ? FontWeight.w700 : FontWeight.w500,
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

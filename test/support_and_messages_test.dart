@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:stayserve/core/constants/enums.dart';
 import 'package:stayserve/core/routing/app_router.dart';
+import 'package:stayserve/core/routing/navigation_history.dart';
 import 'package:stayserve/features/auth/presentation/providers/auth_provider.dart';
 import 'package:stayserve/features/messaging/presentation/providers/messaging_providers.dart';
 import 'package:stayserve/features/owners/presentation/screens/owner_profile_screen.dart';
@@ -212,6 +213,68 @@ void main() {
       expect(find.text('Your support messages'), findsOneWidget);
       expect(find.text('Booking question'), findsOneWidget);
       expect(find.text('My booking is not visible.'), findsOneWidget);
+    });
+  });
+
+  group('the way out of the support screen', () {
+    testWidgets('has a button which leads back to the profile', (tester) async {
+      await tester.binding.setSurfaceSize(_phone);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      // The screen is opened from the profile with `context.go(...)`, which
+      // **replaces** the navigation stack. The app bar of the screen showed
+      // nothing which led out of it, and on an iPhone there is no system back
+      // button either — the user was stuck on the screen.
+      final router = GoRouter(
+        initialLocation: '/support',
+        routes: [
+          GoRoute(
+            path: '/support',
+            builder: (context, state) => const HelpSupportScreen(),
+          ),
+          GoRoute(
+            path: '/student/profile',
+            builder: (context, state) =>
+                const Scaffold(body: Center(child: Text('PROFILE'))),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      final history = NavigationHistory()
+        ..record('/student/profile')
+        ..record('/support');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentUserProvider.overrideWithValue(
+              MockUser(uid: 'user-1', email: 'asha@example.test'),
+            ),
+            conversationsProvider.overrideWith(
+              (ref) => Stream.value(const <ConversationModel>[]),
+            ),
+            navigationHistoryProvider.overrideWithValue(history),
+            authSessionProvider.overrideWith(
+              (ref) => Stream.value(
+                AuthSession(
+                  user: MockUser(uid: 'user-1', email: 'asha@example.test'),
+                  profile: _profile(UserRole.student),
+                ),
+              ),
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(BackButton), findsOneWidget);
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+
+      expect(find.text('PROFILE'), findsOneWidget);
     });
   });
 

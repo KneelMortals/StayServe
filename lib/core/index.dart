@@ -3,6 +3,7 @@ export 'constants/enums.dart';
 export 'theme/app_theme.dart';
 export 'theme/theme_controller.dart';
 export 'routing/app_router.dart';
+export 'routing/previous_page_button.dart';
 export 'errors/failures.dart';
 export 'utils/validators.dart';
 export 'utils/app_logger.dart';

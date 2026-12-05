@@ -1018,7 +1018,7 @@ mv app-release.apk StayServe-1.0.0-universal.apk
 | `StayServe-1.0.0-arm64-v8a.apk` | 26.9 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
 | `StayServe-1.0.0-universal.apk` | 70.4 MB | the fallback — runs on every phone (it carries all three processors) |
 | `StayServe-1.0.0-armeabi-v7a.apk` | 25.2 MB | old phones (before ~2017) |
-| `StayServe-1.0.0-x86_64.apk` | 28.3 MB | only the Android emulator on a computer with an Intel/AMD processor |
+| `StayServe-1.0.0-x86_64.apk` | 28.4 MB | only the Android emulator on a computer with an Intel/AMD processor |
 
 The **universal** file is bigger because it carries the native engine of every
 processor (arm64-v8a 20.8 MB + armeabi-v7a 19.3 MB + x86_64 22.2 MB). The app
@@ -1155,7 +1155,7 @@ The script
 1. boots an iPhone simulator,
 2. grants the location permission (the native dialog of iOS cannot be
    answered by a test),
-3. creates a **disposable** account (`tools/ios_simulator_account.mjs`),
+3. creates a **disposable** account (`tools/disposable_account.mjs`),
 4. runs the walkthrough (`integration_test/app_walkthrough_test.dart`): the
    app starts, gets past the location gate, signs in, opens **Messages**,
    opens the profile and sends a message to **Help & Support**,
@@ -1163,7 +1163,7 @@ The script
    `build/ios_simulator_report.txt`,
 6. deletes the disposable account again — the production data stays untouched.
 
-The helper `tools/ios_simulator_account.mjs` refreshes the access token of
+The helper `tools/disposable_account.mjs` refreshes the access token of
 the Firebase CLI itself when it is old, so the cleanup also works when the
 CLI cannot reach the network.
 
@@ -1172,6 +1172,76 @@ CLI cannot reach the network.
 > session. A script which runs inside a sandbox (a coding agent, a CI step
 > without a session) gets "Unable to load CoreSimulatorService" — the run
 > then has to happen in the Terminal of the user.
+
+### 6.4 The Pixel 8 emulator
+
+The app can be walked through on the Pixel 8 emulator with one command:
+
+```bash
+bash tools/run_android_emulator.sh          # the student
+bash tools/run_android_emulator.sh owner    # the owner
+bash tools/run_android_emulator.sh admin    # the administrator
+```
+
+The script
+
+1. starts the AVD `Pixel_8` (an emulator which is already running is used
+   as it is). When it starts the emulator, it **restarts the ADB server**
+   once: a server which was started before the emulator does not know the
+   key of the device, and the device stays `offline` forever,
+2. waits until the device is **ready** — not only booted. The property
+   `sys.boot_completed` is set while the package manager still starts, and
+   an APK which is installed in that moment takes the device offline
+   ("adb: device offline"). The script waits for the package manager and
+   for three checks in a row without an interruption,
+3. grants the location and the notification permission — the dialogs of
+   Android are native and cannot be answered by a test,
+4. creates **two** disposable accounts: the account of the role and an
+   administrator (`tools/disposable_account.mjs`). The account of a student
+   and of an owner gets a **verified** phone number: the server accepts only
+   a phone-backed session as the proof of it, so the helper completes the
+   challenge of one of the test numbers of Firebase and hands the session to
+   the server (`syncAuthProfile`),
+5. builds the app of the walkthrough **for the ABI of the device only**
+   (`--split-per-abi`) and installs it by hand. The universal APK is three
+   times as big and its installation is the part which breaks the ADB
+   connection of the emulator most often — the Flutter tool gives up after
+   the first attempt, so the script installs the app itself and retries,
+6. runs the walkthrough (`integration_test/app_walkthrough_test.dart`):
+   the app starts, gets past the location gate, signs in, opens
+   **Messages**, opens the profile, sends a message to **Help & Support** —
+   the administrator signs in, finds **every** support thread in the inbox
+   of the admin area, answers the message, and the user sees the answer in
+   the own thread,
+7. installs the **release** app afterwards and starts it. The
+   walkthrough runs a debug app — it carries the test itself — and a
+   release build fails in ways a debug build does not (the tree shaking of
+   the icons, the shrinking of the code). The script reads the log of the
+   app and fails when the release app reports an error,
+8. writes the log of the app and the crash reports into
+   `build/android_emulator_report.txt`,
+9. deletes both disposable accounts again — the production data stays
+   untouched.
+
+The emulator is an **ARM** image on this machine (`arm64-v8a`), so the
+release build of the app which is installed on it is the one of
+`build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`.
+
+The release app of step 7 has to be **built with the upload key** — a build
+without the four `STAY_SERVE_RELEASE_*` values falls back to the debug key,
+and the fingerprint of the APK then differs from the one in the Play Store:
+
+```bash
+cd ~/Desktop/StayServe
+set -a
+source ~/.config/stayserve/release-signing.env
+set +a
+flutter build apk --release --split-per-abi
+```
+
+The sizes of the build of 2026-12-05: 25.2 MB (armeabi-v7a), 26.9 MB
+(arm64-v8a), 28.4 MB (x86_64) — every one of them is below the limit of
+40 MB per device, and the AAB is 69.7 MB.
 
 ---
 

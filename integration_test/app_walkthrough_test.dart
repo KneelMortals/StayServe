@@ -1,8 +1,9 @@
 // A walkthrough of the app on a real device.
 //
-// It is used by `tools/run_ios_simulator.sh` to check the app on the iOS
-// simulator: the app has to start, get past the location gate, sign in and
-// open the shared screens (Messages, Help & Support, the profile).
+// It is used by `tools/run_ios_simulator.sh` and `tools/run_android_emulator.sh`
+// to check the app on the device: the app has to start, get past the
+// location gate, sign in and open the shared screens (Messages, Help &
+// Support, the profile).
 //
 // The credentials come from the command line:
 //
@@ -14,6 +15,10 @@
 //
 // The account is a disposable one; the script creates it before the run and
 // deletes it afterwards, so the production data stays untouched.
+//
+// When the address of an administrator is given as well, the walkthrough
+// also answers the support message as the administrator and checks that the
+// answer arrives in the thread of the user.
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -39,6 +44,34 @@ const String testRole = String.fromEnvironment(
   defaultValue: 'student',
 );
 
+/// The e-mail address of the administrator (optional).
+const String adminEmail = String.fromEnvironment('STAYSERVE_ADMIN_EMAIL');
+
+/// The password of the administrator (optional).
+const String adminPassword = String.fromEnvironment('STAYSERVE_ADMIN_PASSWORD');
+
+/// The text of the message which the walkthrough sends to the support team.
+///
+/// It has to be unique, so the walkthrough can find its own message in the
+/// thread and nothing else.
+final String walkthroughMessage =
+    'automated walkthrough ${DateTime.now().millisecondsSinceEpoch} — '
+    'please ignore this message.';
+
+/// The answer of the administrator.
+const String walkthroughAnswer = 'Thank you — the walkthrough is over.';
+
+/// The title of the home screen of the role.
+///
+/// The title of the app bar is the marker of the screen — the "Overview" of
+/// the administrator is a heading of the drawer, and the drawer is closed on
+/// a phone, so it is not in the tree at all.
+String get _homeTitle => switch (testRole) {
+  'owner' => 'Dashboard',
+  'admin' => 'Admin Dashboard',
+  _ => 'StayServe',
+};
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -54,20 +87,32 @@ void main() {
     app.main();
     await _pumpFor(tester, const Duration(seconds: 10));
 
-    await _passTheLocationGate(tester);
-    await _signIn(tester);
+    await _reachTheLoginScreen(tester);
+    await _signIn(tester, testEmail, testPassword);
 
     // The home screen of the role.
     await _waitFor(
       tester,
-      find.text(testRole == 'student' ? 'Nearby Rooms' : 'StayServe'),
+      find.text(_homeTitle),
       timeout: const Duration(seconds: 90),
       what: 'the home screen',
     );
 
-    await _openTheMessages(tester);
-    await _openTheProfile(tester);
-    await _openTheSupport(tester);
+    if (testRole == 'admin') {
+      // The administrator has no profile and no Help & Support — only the
+      // inbox of the messages and the navigation of the admin area.
+      await _checkTheAdminArea(tester);
+    } else {
+      await _openTheMessages(tester);
+      await _openTheProfile(tester);
+      await _checkTheProfile(tester);
+      await _openTheSupport(tester);
+    }
+
+    // The answer of the administrator has to arrive in the thread.
+    if (adminEmail.isNotEmpty && adminPassword.isNotEmpty) {
+      await _theAdminAnswers(tester);
+    }
 
     // Nothing may be broken at the end of the walkthrough.
     expect(tester.takeException(), isNull);
@@ -76,10 +121,10 @@ void main() {
 
 /// The location gate of the start-up.
 ///
-/// On a simulator there is no GPS fix, so the app asks for the pincode. The
+/// On a device there is no GPS fix, so the app asks for the pincode. The
 /// dialog may appear more than once (the gate retries itself), so the loop
 /// below waits for the login screen instead of assuming a single dialog.
-Future<void> _passTheLocationGate(WidgetTester tester) async {
+Future<void> _reachTheLoginScreen(WidgetTester tester) async {
   final deadline = DateTime.now().add(const Duration(seconds: 120));
 
   while (DateTime.now().isBefore(deadline)) {
@@ -109,17 +154,12 @@ Future<void> _passTheLocationGate(WidgetTester tester) async {
   fail('The login screen did not appear — the location gate is stuck.');
 }
 
-/// Signs in with the disposable account.
-Future<void> _signIn(WidgetTester tester) async {
-  await _waitFor(
-    tester,
-    _emailField,
-    timeout: const Duration(seconds: 60),
-    what: 'the e-mail field',
-  );
+/// Signs in with an account.
+Future<void> _signIn(WidgetTester tester, String email, String password) async {
+  await _reachTheLoginScreen(tester);
 
-  await tester.enterText(_emailField, testEmail);
-  await tester.enterText(_passwordField, testPassword);
+  await tester.enterText(_emailField, email);
+  await tester.enterText(_passwordField, password);
   await tester.tap(find.text('Sign In'));
 
   // The form may complain about the values; the wait gives it the time to
@@ -127,16 +167,40 @@ Future<void> _signIn(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(seconds: 10));
 }
 
+/// Checks the area of the administrator.
+///
+/// The navigation lives in a drawer on a phone, and the inbox of the
+/// messages has to be reachable from there.
+Future<void> _checkTheAdminArea(WidgetTester tester) async {
+  final menu = find.byTooltip('Open navigation menu');
+  if (!_has(menu)) {
+    fail('The admin area has no navigation menu.');
+  }
+  await tester.tap(menu.first);
+  await _pumpFor(tester, const Duration(seconds: 5));
+
+  final destination = find.widgetWithText(
+    NavigationDrawerDestination,
+    'Messages',
+  );
+  if (!_has(destination)) {
+    fail('The navigation of the administrator has no Messages entry.');
+  }
+  await tester.tap(destination.first);
+  await _pumpFor(tester, const Duration(seconds: 10));
+
+  if (!_has(find.text('Messages'))) {
+    fail('The inbox of the administrator did not open.');
+  }
+}
+
 /// Opens the Messages section of the app bar.
 Future<void> _openTheMessages(WidgetTester tester) async {
   final messages = find.byTooltip('Messages');
-  if (_has(messages)) {
-    await tester.tap(messages.first);
-  } else {
-    final byIcon = find.byIcon(Icons.chat_bubble_outline);
-    if (!_has(byIcon)) return;
-    await tester.tap(byIcon.first);
+  if (!_has(messages)) {
+    fail('The app bar has no Messages button.');
   }
+  await tester.tap(messages.first);
 
   await _pumpFor(tester, const Duration(seconds: 8));
 
@@ -154,24 +218,110 @@ Future<void> _openTheMessages(WidgetTester tester) async {
 }
 
 /// Opens the profile of the account.
+///
+/// The profile is a tab of the bottom navigation of the student and of the
+/// owner.
 Future<void> _openTheProfile(WidgetTester tester) async {
-  final profile = find.byTooltip('Profile');
-  if (_has(profile)) {
-    await tester.tap(profile.first);
+  // The profile may already be open — the walkthrough visits it more than
+  // once.
+  if (_profileIsOpen()) return;
+
+  // From a screen which was pushed onto the profile the way back is the
+  // back button of the app bar. The thread of the support is pushed onto
+  // the support screen, which is pushed onto the profile — so more than one
+  // step can be needed.
+  for (var step = 0; step < 3; step++) {
+    final back = find.byType(BackButton);
+    if (!_has(back)) break;
+    await tester.tap(back.first);
+    await _pumpFor(tester, const Duration(seconds: 3));
+    if (_profileIsOpen()) return;
+  }
+
+  final tab = find.widgetWithText(NavigationDestination, 'Profile');
+  if (_has(tab)) {
+    await tester.tap(tab.first);
   } else {
     final byIcon = find.byIcon(Icons.person_outline);
     if (!_has(byIcon)) {
-      fail('The profile could not be opened.');
+      fail(
+        'The profile could not be opened. The screen shows: '
+        '${_visibleTexts(tester).take(30).join(' | ')}',
+      );
     }
     await tester.tap(byIcon.first);
   }
 
   await _waitFor(
     tester,
-    find.text('Profile'),
+    find.text('Terms of Service'),
     timeout: const Duration(seconds: 30),
     what: 'the profile screen',
   );
+}
+
+/// Whether the profile of the account is on the screen.
+///
+/// The "Terms of Service" entry and the log out button are there in the
+/// profile of the student and in the profile of the owner — and nowhere
+/// else.
+bool _profileIsOpen() =>
+    _has(find.text('Terms of Service')) && _has(find.text('Logout'));
+
+/// Checks the profile of the student and of the owner.
+///
+/// The profile has to carry the Help & Support entry, the Privacy Policy
+/// and the Terms of Service — and it must not name the service which
+/// confirmed an address.
+Future<void> _checkTheProfile(WidgetTester tester) async {
+  for (final entry in [
+    'Help & Support',
+    'Privacy Policy',
+    'Terms of Service',
+  ]) {
+    // The entries are below the fold of the profile of the owner — they are
+    // not even built before the list is scrolled.
+    await _scrollTo(tester, find.text(entry));
+    if (!_has(find.text(entry))) {
+      fail('The profile has no "$entry" entry.');
+    }
+  }
+
+  // The wording of the sign-in details is checked on the edit screen. The
+  // button is below the fold of the screen — it has to be scrolled into
+  // view before it can be tapped.
+  final editProfile = find.text('Edit Profile');
+  await _scrollTo(tester, editProfile);
+  await tester.tap(editProfile);
+  await _waitFor(
+    tester,
+    find.text('Sign-in details'),
+    timeout: const Duration(seconds: 30),
+    what: 'the edit profile screen',
+  );
+
+  for (final wording in [
+    'Phone number verified',
+    'Google account verified',
+    'Firebase',
+    'OpenID Connect',
+  ]) {
+    if (_has(find.textContaining(wording))) {
+      fail('The profile names the sign-in technology ("$wording").');
+    }
+  }
+
+  // The state of the address is still shown.
+  if (!_has(find.text('Your email address is confirmed'))) {
+    fail('The profile does not say that the e-mail address is confirmed.');
+  }
+
+  // Back to the profile.
+  final back = find.byType(BackButton);
+  if (_has(back)) {
+    await tester.tap(back.first);
+    await _pumpFor(tester, const Duration(seconds: 3));
+  }
 }
 
 /// Opens Help & Support and sends a message.
@@ -180,6 +330,7 @@ Future<void> _openTheSupport(WidgetTester tester) async {
   if (!_has(tile)) {
     fail('The profile has no Help & Support entry.');
   }
+  await _scrollTo(tester, tile);
   await tester.tap(tile.first);
   await _waitFor(
     tester,
@@ -200,17 +351,174 @@ Future<void> _openTheSupport(WidgetTester tester) async {
     fail('The message field of the support thread is missing.');
   }
 
-  await tester.enterText(
-    messageField,
-    'iOS simulator walkthrough — please ignore this message.',
-  );
+  await tester.enterText(messageField, walkthroughMessage);
   await tester.tap(find.text('Send message'));
+
+  // The sheet closes and the thread opens — the message has to be there.
+  await _waitFor(
+    tester,
+    _chatField,
+    timeout: const Duration(seconds: 30),
+    what: 'the thread of the support',
+  );
+
+  if (!_has(_messageBubble(walkthroughMessage))) {
+    fail('The support message was not sent.');
+  }
+}
+
+/// The administrator answers the support message.
+///
+/// The administrator signs in, finds **every** support thread in the inbox
+/// of the admin area, answers the message of the walkthrough — and the user
+/// sees the answer in the own thread.
+Future<void> _theAdminAnswers(WidgetTester tester) async {
+  // The user signs out first.
+  if (testRole == 'admin') {
+    final adminLogout = find.byTooltip('Log out');
+    if (!_has(adminLogout)) {
+      fail('The admin area has no log out button.');
+    }
+    await tester.tap(adminLogout.first);
+  } else {
+    await _openTheProfile(tester);
+    final logout = find.text('Logout');
+    // The button is at the bottom of the profile — it has to be scrolled
+    // into the view before it can be found and tapped.
+    await _scrollTo(tester, logout);
+    if (!_has(logout)) {
+      fail('The profile has no Logout button.');
+    }
+    await tester.tap(logout.first);
+  }
+  await _waitFor(
+    tester,
+    _emailField,
+    timeout: const Duration(seconds: 60),
+    what: 'the login screen after the log out',
+  );
+
+  // The administrator signs in.
+  await _signIn(tester, adminEmail, adminPassword);
+  await _waitFor(
+    tester,
+    find.text('Admin Dashboard'),
+    timeout: const Duration(seconds: 90),
+    what: 'the dashboard of the administrator',
+  );
+
+  // The navigation of the admin area lives in a drawer on a phone.
+  final menu = find.byTooltip('Open navigation menu');
+  if (!_has(menu)) {
+    fail('The admin area has no navigation menu.');
+  }
+  await tester.tap(menu.first);
+  await _pumpFor(tester, const Duration(seconds: 5));
+
+  final destination = find.widgetWithText(
+    NavigationDrawerDestination,
+    'Messages',
+  );
+  if (!_has(destination)) {
+    fail('The navigation of the administrator has no Messages entry.');
+  }
+  await tester.tap(destination.first);
+  await _pumpFor(tester, const Duration(seconds: 10));
+
+  if (!_has(find.text('Messages'))) {
+    fail('The inbox of the administrator did not open.');
+  }
+
+  // The administrator answers only when there is a thread of the
+  // walkthrough — the account under test may be an administrator itself.
+  if (testRole == 'admin') {
+    return;
+  }
+
+  // Every support thread has to be in the inbox of the administrator.
+  final support = find.text('StayServe Support');
+  if (!_has(support)) {
+    fail(
+      'The inbox of the administrator does not show the support thread of '
+      'the walkthrough.',
+    );
+  }
+  await tester.tap(support.first);
   await _pumpFor(tester, const Duration(seconds: 8));
 
-  // The message has to be in the thread.
-  final sent = find.textContaining('iOS simulator walkthrough');
-  if (!_has(sent)) {
-    fail('The support message was not sent.');
+  // The message of the walkthrough has to be in the thread.
+  if (!_has(_messageBubble(walkthroughMessage))) {
+    fail('The administrator does not see the message of the walkthrough.');
+  }
+
+  // The answer.
+  final replyField = find.byWidgetPredicate(
+    (widget) =>
+        widget is TextField &&
+        widget.decoration?.hintText == 'Reply as StayServe Admin…',
+  );
+  if (!_has(replyField)) {
+    fail('The thread of the administrator has no field for the answer.');
+  }
+  await tester.enterText(replyField.first, walkthroughAnswer);
+  await tester.tap(find.byIcon(Icons.send));
+  await _pumpFor(tester, const Duration(seconds: 10));
+
+  if (!_has(_messageBubble(walkthroughAnswer))) {
+    fail('The answer of the administrator did not reach the thread.');
+  }
+
+  // Back to the admin area — the log out button is in its app bar, and the
+  // thread has an app bar of its own.
+  final back = find.byType(BackButton);
+  if (_has(back)) {
+    await tester.tap(back.first);
+    await _pumpFor(tester, const Duration(seconds: 5));
+  }
+  await _waitFor(
+    tester,
+    find.text('Messages'),
+    timeout: const Duration(seconds: 30),
+    what: 'the inbox of the administrator',
+  );
+
+  // The administrator signs out again.
+  final adminLogout = find.byTooltip('Log out');
+  if (!_has(adminLogout)) {
+    fail('The admin area has no log out button.');
+  }
+  await tester.tap(adminLogout.first);
+  await _waitFor(
+    tester,
+    _emailField,
+    timeout: const Duration(seconds: 60),
+    what: 'the login screen after the log out',
+  );
+
+  // The user signs in again and reads the answer.
+  await _signIn(tester, testEmail, testPassword);
+  await _waitFor(
+    tester,
+    find.text(_homeTitle),
+    timeout: const Duration(seconds: 90),
+    what: 'the home screen after the log in',
+  );
+
+  if (testRole == 'admin') {
+    return;
+  }
+
+  await _openTheMessages(tester);
+
+  final supportAgain = find.text('StayServe Support');
+  if (!_has(supportAgain)) {
+    fail('The thread of the support is not in the Messages section.');
+  }
+  await tester.tap(supportAgain.first);
+  await _pumpFor(tester, const Duration(seconds: 8));
+
+  if (!_has(_messageBubble(walkthroughAnswer))) {
+    fail('The answer of the administrator did not arrive in the thread.');
   }
 }
 
@@ -229,8 +537,65 @@ final Finder _emailField = _field('Email');
 /// The field of the password.
 final Finder _passwordField = _field('Password');
 
+/// The field of a chat — the thread of a conversation.
+final Finder _chatField = find.byWidgetPredicate(
+  (widget) =>
+      widget is TextField && widget.decoration?.hintText == 'Type a message...',
+);
+
+/// A message in a thread.
+///
+/// It has to be a real message and not the text of a field — a field which
+/// still holds the text of the walkthrough would look like a sent message.
+Finder _messageBubble(String content) => find.byWidgetPredicate(
+  (widget) => widget is Text && widget.data == content,
+);
+
 /// Whether the finder finds something.
 bool _has(Finder finder) => finder.evaluate().isNotEmpty;
+
+/// The texts which are on the screen — for the message of a failure.
+List<String> _visibleTexts(WidgetTester tester) {
+  final texts = <String>[];
+  for (final element in find.byType(Text).evaluate()) {
+    final widget = element.widget;
+    if (widget is Text && widget.data != null && widget.data!.isNotEmpty) {
+      texts.add(widget.data!);
+    }
+  }
+  return texts;
+}
+
+/// Scrolls the widget into the view.
+///
+/// The profile is a long list: the "Edit Profile" button and the entries
+/// of the menu are below the fold of a phone, and a tap on them would hit
+/// nothing.
+Future<void> _scrollTo(WidgetTester tester, Finder finder) async {
+  if (_has(finder)) {
+    try {
+      await tester.ensureVisible(finder.first);
+      await tester.pump(const Duration(milliseconds: 400));
+      return;
+    } catch (_) {
+      // The widget is in a list which cannot be scrolled — the tap of the
+      // caller is the attempt.
+    }
+  }
+
+  // A widget which is far outside the viewport is not **built** at all, so
+  // `ensureVisible` alone is not enough — the list has to be scrolled until
+  // the widget appears.
+  for (final delta in [150.0, -150.0]) {
+    try {
+      await tester.scrollUntilVisible(finder, delta, maxScrolls: 40);
+      await tester.pump(const Duration(milliseconds: 400));
+      if (_has(finder)) return;
+    } catch (_) {
+      // The widget is not in this list at all.
+    }
+  }
+}
 
 /// Lets the app run for the given duration — the clock of an integration
 /// test is a real one, so the network calls get their time.
