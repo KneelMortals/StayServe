@@ -35,5 +35,8 @@
   "devDependencies": {
     "firebase-tools": "^15.36.0",
     "html-validate": "^11.21.1"
+  },
+  "overrides": {
+    "tar": "^8.1.3"
   }
 }

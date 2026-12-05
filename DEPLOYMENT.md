@@ -1472,6 +1472,13 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
    CLI/emulator toolchain, not the deployed Functions. The Functions runtime
    itself has **0** production advisories. The audit's suggested fix is an
    unsafe downgrade of `firebase-tools`, so it is intentionally not applied.
+   The advisories of the **high** and **critical** level are fixed: the
+   patched transitive packages (`cross-spawn`, `ws`, `tar`, `websocket-driver`)
+   are pinned with `overrides` in `package.json` and
+   `functions/package.json`, so the audit of the CI is green. `tar` is pinned
+   to 8.x because every 7.x release is inside the vulnerable range and
+   `firebase-tools` still asks for `^7.5.21`; the API which `firebase-tools`
+   uses (`tar.create`) is unchanged in 8.x.
 7. **Some end-to-end paths still depend on external services.** The local
    suite contains 311 Dart/widget tests, 461 backend callable
    state-machine/security checks, 170 Firestore-rules assertions and 30
