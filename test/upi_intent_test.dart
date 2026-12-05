@@ -15,6 +15,9 @@
 // "the amount exceeds the limit", "the transaction cannot be completed".
 // The amount was fine; the *address* was the problem.
 
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -197,6 +200,64 @@ void main() {
 
       expect(message, contains('Could not open the UPI app'));
       expect(message, isNot(contains('StateError')));
+    });
+  });
+
+  group('the message when no UPI app can be opened', () {
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    test('asks an Android user to install a UPI app', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+
+      final message = PaymentService.noUpiAppMessage;
+
+      expect(message, contains('No UPI app found'));
+      expect(message, contains('GPay'));
+    });
+
+    test(
+      'does not send an iPhone user after apps which do not exist there',
+      () {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+        final message = PaymentService.noUpiAppMessage;
+
+        // No app on iOS answers a UPI intent, so the message must not ask the
+        // user to install one.
+        expect(message, isNot(contains('install')));
+        expect(message, isNot(contains('GPay')));
+        expect(message, isNot(contains('PhonePe')));
+        expect(message, isNot(contains('Paytm')));
+        expect(message, isNot(contains('BHIM')));
+        // The way out is the UPI address and the bank app.
+        expect(message, contains('UPI ID'));
+        expect(message, contains('bank app'));
+      },
+    );
+
+    test('the iPhone message is the one an iPhone user gets', () {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+
+      final message = PaymentService.readableLaunchFailure(
+        PlatformException(code: 'ACTIVITY_NOT_FOUND'),
+      );
+
+      expect(message, contains('UPI ID'));
+      expect(message, isNot(contains('GPay')));
+    });
+
+    test('the payment sheet asks iPhone users for the UPI address', () {
+      final source = File(
+        'lib/features/payments/presentation/widgets/platform_fee_sheet.dart',
+      ).readAsStringSync();
+
+      // The sheet has to know that iPhone cannot open a UPI intent.
+      expect(source, contains('defaultTargetPlatform != TargetPlatform.iOS'));
+      // The button which can never work must not be shown there.
+      expect(source, contains("if (canOpenUpiApp) ...["));
+      expect(source, contains("label: const Text('Copy UPI ID to pay')"));
     });
   });
 }

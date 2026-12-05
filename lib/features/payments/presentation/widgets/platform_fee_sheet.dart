@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/index.dart';
@@ -187,12 +189,17 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
   ///
   /// It is the way out for every UPI app that refuses the intent: the user
   /// opens their own UPI app, pays the address and enters the reference
-  /// here. Without this the payment was impossible for those users.
+  /// here. Without this the payment was impossible for those users — and on
+  /// an iPhone it is the **only** way, because no app there can open a UPI
+  /// intent.
   Future<void> _copyUpiId(String vpa) async {
     await ref.read(paymentServiceProvider).copyToClipboard(vpa);
     if (!mounted) return;
+    final where = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'your bank app'
+        : 'your UPI app';
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Copied $vpa — pay this amount in your UPI app')),
+      SnackBar(content: Text('Copied $vpa — pay this amount in $where')),
     );
   }
 
@@ -200,6 +207,10 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final intent = _intent;
+
+    // On an iPhone no app can open a UPI intent, so the sheet sends the user
+    // straight to the way out: the UPI address and their bank app.
+    final canOpenUpiApp = defaultTargetPlatform != TargetPlatform.iOS;
 
     return Container(
       decoration: BoxDecoration(
@@ -373,7 +384,9 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
                     Text('How it works', style: theme.textTheme.labelLarge),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
-                      '1. Tap "Open UPI app" and pay ${AppFormatters.formatCurrency(intent.amount)}',
+                      canOpenUpiApp
+                          ? '1. Tap "Open UPI app" and pay ${AppFormatters.formatCurrency(intent.amount)}'
+                          : '1. Copy the UPI ID below and pay ${AppFormatters.formatCurrency(intent.amount)} from your bank app',
                       style: theme.textTheme.bodySmall,
                     ),
                     Text(
@@ -390,26 +403,40 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
               ),
               const SizedBox(height: AppSpacing.lg),
 
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _busy ? null : _launchUpi,
-                  icon: _busy
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Icon(Icons.payment),
-                  label: Text(
-                    _upiLaunched ? 'Open UPI app again' : 'Open UPI app to pay',
+              if (canOpenUpiApp) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _launchUpi,
+                    icon: _busy
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.payment),
+                    label: Text(
+                      _upiLaunched
+                          ? 'Open UPI app again'
+                          : 'Open UPI app to pay',
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
+                const SizedBox(height: AppSpacing.sm),
+              ] else ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : () => _copyUpiId(intent.payeeVpa),
+                    icon: const Icon(Icons.copy, size: 18),
+                    label: const Text('Copy UPI ID to pay'),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
 
               // -----------------------------------------------------------------
               // The way out for every UPI app that refuses the intent.
@@ -431,8 +458,9 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
               const SizedBox(height: AppSpacing.sm),
               Text(
                 'Pay ₹${AppFormatters.formatCurrencyWithDecimals(intent.amount)} to '
-                '${intent.payeeVpa} in your own UPI app, then enter the '
-                'transaction reference below.',
+                '${intent.payeeVpa} '
+                '${canOpenUpiApp ? 'in your own UPI app' : 'from your bank app'}, '
+                'then enter the transaction reference below.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,

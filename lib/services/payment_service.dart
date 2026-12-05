@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -259,7 +261,7 @@ class PaymentService {
         return UpiPaymentResult.failure(
           canLaunch
               ? 'Failed to open the UPI app. Please try again.'
-              : 'No UPI app found. Please install GPay, PhonePe, Paytm, or BHIM.',
+              : noUpiAppMessage,
         );
       }
 
@@ -275,6 +277,22 @@ class PaymentService {
     }
   }
 
+  /// The message which the user sees when no UPI app could be opened.
+  ///
+  /// On an iPhone there is **no** app which understands the `upi://` intent
+  /// — Google Pay, PhonePe and Paytm either do not exist for iOS or do not
+  /// answer the intent. Telling such a user to install them would send them
+  /// in the wrong direction; the way out is the UPI address and the bank app.
+  static String get noUpiAppMessage {
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      return 'No app on iPhone can open a UPI payment. Copy the UPI ID and '
+          'pay it from your bank app, or from the UPI app on your other '
+          'phone.';
+    }
+    return 'No UPI app found. Please install GPay, PhonePe, Paytm, or BHIM — '
+        'or copy the UPI ID and pay in your own app.';
+  }
+
   /// The message which the user sees when the UPI app could not be opened.
   ///
   /// The plugin **throws** instead of answering `false` when no app on the
@@ -287,8 +305,7 @@ class PaymentService {
       if (error.code == 'ACTIVITY_NOT_FOUND' ||
           error.code == 'INVALID_URL' ||
           error.code == 'NO_ACTIVITY_FOUND') {
-        return 'No UPI app found. Please install GPay, PhonePe, Paytm, or '
-            'BHIM — or copy the UPI ID and pay in your own app.';
+        return noUpiAppMessage;
       }
     }
     return 'Could not open the UPI app. You can copy the UPI ID and pay in '

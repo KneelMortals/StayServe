@@ -1140,6 +1140,39 @@ about **48 MB**.
 > is not enforced for any service yet (see section 9), so the app starts
 > and works without it.
 
+### 6.3 The iOS simulator
+
+The app can be walked through on the iOS simulator with one command:
+
+```bash
+bash tools/run_ios_simulator.sh          # the student
+bash tools/run_ios_simulator.sh owner    # the owner
+bash tools/run_ios_simulator.sh admin    # the admin
+```
+
+The script
+
+1. boots an iPhone simulator,
+2. grants the location permission (the native dialog of iOS cannot be
+   answered by a test),
+3. creates a **disposable** account (`tools/ios_simulator_account.mjs`),
+4. runs the walkthrough (`integration_test/app_walkthrough_test.dart`): the
+   app starts, gets past the location gate, signs in, opens **Messages**,
+   opens the profile and sends a message to **Help & Support**,
+5. writes the log of the app and the crash reports into
+   `build/ios_simulator_report.txt`,
+6. deletes the disposable account again — the production data stays untouched.
+
+The helper `tools/ios_simulator_account.mjs` refreshes the access token of
+the Firebase CLI itself when it is old, so the cleanup also works when the
+CLI cannot reach the network.
+
+> **The simulator needs the Xcode service.** `xcrun simctl` talks to
+> `CoreSimulatorService`, which is only reachable from a normal login
+> session. A script which runs inside a sandbox (a coding agent, a CI step
+> without a session) gets "Unable to load CoreSimulatorService" — the run
+> then has to happen in the Terminal of the user.
+
 ---
 
 ## 7. Troubleshooting
