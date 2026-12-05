@@ -1083,6 +1083,63 @@ The Cloud Functions are type-checked separately:
 cd functions && npx tsc --noEmit   # expect: no output
 ```
 
+### 6.2 The iOS build
+
+The iOS part of the app is built and checked by the CI on every push:
+
+```bash
+flutter build ios --release --no-codesign
+```
+
+The job `ios` of the workflow `CI` runs it, and the test
+`test/ios_auth_configuration_test.dart` checks the Google callback scheme
+and the push entitlement before the build. The release build of the app is
+about **48 MB**.
+
+#### What is ready in the repository
+
+| Part | State |
+|---|---|
+| the bundle id | `com.stayserve.stayserve` — the same in the Xcode project and in `GoogleService-Info.plist` |
+| the app icons | every slot of `AppIcon.appiconset` with the exact size, **without** an alpha channel (App Store Connect refuses an icon with one) |
+| the name under the icon | `StayServe` |
+| the permissions | the location and the photo library are explained in `Info.plist` |
+| the push notifications | the `aps-environment` entitlement is set for every configuration |
+| the Google sign-in | the callback scheme of `REVERSED_CLIENT_ID` is registered |
+| the export declaration | `ITSAppUsesNonExemptEncryption` is `false` — the app only speaks HTTPS |
+| the deployment target | iOS 15.0 — the Flutter tool raises the target to 15.0 because a plugin needs it, and the repository carries that value so a build does not rewrite the project |
+| the privacy manifests | the SDKs (Firebase, gRPC, GoogleUtilities, …) ship their own `PrivacyInfo.xcprivacy` and they are inside the built bundle |
+
+`test/ios_release_readiness_test.dart` keeps every row of that table true.
+
+#### What the owner has to do (an Apple account is needed)
+
+1. **Join the Apple Developer Program** — it is a paid membership and the
+   App Store release needs it.
+2. **Open the project in Xcode** (`open ios/Runner.xcworkspace`), select the
+   `Runner` target and choose the **Team** under *Signing & Capabilities*.
+   Xcode then registers the bundle id `com.stayserve.stayserve` and creates
+   the provisioning profile.
+3. **Build the archive** on a machine with the team:
+
+   ```bash
+   flutter build ipa --release
+   ```
+
+   The `.ipa` lands in `build/ios/archive/Runner.xcarchive` (export it with
+   *Distribute App* in Xcode, or with `flutter build ipa` directly).
+4. **Upload the APNs key** (`.p8`, *Apple Developer → Keys*) in the Firebase
+   console under *Project settings → Your apps → iOS → Push notifications*.
+   Without the key the app builds and starts, but **no push notification
+   arrives on iOS** — the Android build is not affected.
+5. **Create the App Store Connect record**: the name, the privacy labels
+   (location, photo library), the age rating, the export compliance answers
+   and the screenshots for the iPhone 6.9" and 6.7" screens.
+
+> **The App Attest provider of App Check needs the team as well.** App Check
+> is not enforced for any service yet (see section 9), so the app starts
+> and works without it.
+
 ---
 
 ## 7. Troubleshooting
@@ -1371,7 +1428,15 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
     listing, and the backend sends `<code> is your StayServe login OTP.` as
     soon as a sender is configured. The three ways out are listed in
     §4.1 ("The wording of the phone code").
-15. **The page of Google after "Continue with Google" names the web address
+15. **The iOS build needs an Apple account.** The repository is ready
+    (bundle id, icons without an alpha channel, the name under the icon, the
+    permissions, the push entitlement, the Google callback scheme, the export
+    declaration, the deployment target iOS 15.0) and the CI builds the
+    unsigned release of the app on every push. What is missing can only be
+    done with an Apple Developer account: the membership, the **Team** in
+    Xcode, the APNs key for the push notifications and the record in App
+    Store Connect. The details are in section 6.2.
+16. **The page of Google after "Continue with Google" names the web address
     of the project.** It says "Sign in to continue to
     myfirstapp-fa30f52b.firebaseapp.com", because that is the `authDomain`
     of the app. The page belongs to Google, but the name behind the text is
