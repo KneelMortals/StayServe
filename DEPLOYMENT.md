@@ -1693,6 +1693,28 @@ tag can be moved, a commit cannot. `test/ci_workflow_pins_test.dart` keeps
 both of these true — the pins are commits and no action of the workflow is
 older than the first release on Node.js 24.
 
+### 7.10 The build prints a notice about the Java source level 8
+
+```text
+warning: [options] source value 8 is obsolete and will be removed in a future release
+Java compiler version 21 has deprecated support for compiling with source/target version 8
+```
+
+A few Flutter plugins still compile their Java sources with `source` and
+`target` 8. The app itself and every plugin of the FlutterFire train
+compile with Java 17, so the notice is about the sources of the plugins —
+and those are not part of this repository.
+
+The flag which AGP itself names silences it:
+
+```properties
+android.javaCompile.suppressSourceTargetDeprecationWarning=true
+```
+
+It lives in `android/gradle.properties`. `test/android_build_warnings_test.dart`
+keeps the build of the Android app free of this notice, of the warning about
+the Kotlin Gradle Plugin and of the opt-out of the Kotlin support of AGP.
+
 ---
 
 ## 8. Promoting a user to admin
