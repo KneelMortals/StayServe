@@ -113,6 +113,21 @@ function assertParticipantRoleUnchanged(
 const OPEN_STATUSES = ['pending', 'studentConfirmed', 'ownerConfirmed'];
 
 /**
+ * The open request states which an administrator may cancel directly.
+ *
+ * The snake-case spellings are legacy documents which the Flutter model
+ * already normalizes. Accepting them here keeps the server in step with the
+ * cancellation button shown by the admin app.
+ */
+const ADMIN_CANCELLABLE_STATUSES = new Set([
+  'pending',
+  'ownerConfirmed',
+  'owner_confirmed',
+  'studentConfirmed',
+  'student_confirmed',
+]);
+
+/**
  * The request states which may establish a booking conversation.
  *
  * A rejected or cancelled request is terminal: it proves that the two
@@ -1014,6 +1029,10 @@ export const confirmJoinAsStudent = callableHttps.onCall(async (data, context) =
  * platform fee yet, and one of the two changes their mind. The booking is
  * then simply gone, and the room slot (which was never taken) stays free.
  *
+ * A live administrator may cancel an open request as well. The
+ * administrator is not a booking party, so their authority is checked from
+ * the live profile inside the same transaction as the request update.
+ *
  * Once money has changed hands the booking can no longer be cancelled this
  * way — the platform would have to give the money back, and the room would
  * have to give the slot back. That case is handled by the admin (the
@@ -1046,7 +1065,7 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
 
   // The request is read inside the transaction, so the state that is
   // checked is the state the write is based on.
-  const request = await db.runTransaction(async (transaction) => {
+  const cancellation = await db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) {
       throw new functions.https.HttpsError(
@@ -1057,7 +1076,22 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
 
     const data = snapshot.data() as Record<string, any>;
 
-    if (data.studentId !== uid && data.ownerId !== uid) {
+    // The caller is either one of the two booking parties or a live
+    // administrator. The live administrator profile is read in this
+    // transaction so a demotion or ban is serialized with the cancellation.
+    const callerSnapshot = await transaction.get(
+      db.collection('users').doc(uid),
+    );
+    const callerIsOwner = data.ownerId === uid;
+    const callerIsStudent = data.studentId === uid;
+    const callerIsAdmin = canActAsAdmin({
+      exists: callerSnapshot.exists,
+      registrationCompleted: callerSnapshot.get('registrationCompleted'),
+      isActive: callerSnapshot.get('isActive'),
+      role: callerSnapshot.get('role'),
+    });
+
+    if (!callerIsOwner && !callerIsStudent && !callerIsAdmin) {
       throw new functions.https.HttpsError(
         'permission-denied',
         'This booking request belongs to somebody else',
@@ -1066,14 +1100,11 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
 
     // Each party has to keep the live role for the side of the booking it
     // is cancelling. In particular, an owner whose role was changed may not
-    // cancel an owner-side request with an old token. The profile is read in
-    // this transaction so a concurrent role change is serialized with the
-    // cancellation.
-    const callerSnapshot = await transaction.get(
-      db.collection('users').doc(uid),
-    );
-    const callerIsOwner = data.ownerId === uid;
-    const callerMayCancel = callerIsOwner
+    // cancel an owner-side request with an old token. Administrators are
+    // authorized by their live platform role instead of a tenant role.
+    const callerMayCancel = callerIsAdmin
+      ? true
+      : callerIsOwner
       ? canActAsRoomOwner({
           exists: callerSnapshot.exists,
           registrationCompleted: callerSnapshot.get('registrationCompleted'),
@@ -1119,6 +1150,16 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
     }
 
     // -------------------------------------------------------------------
+    // An administrator may only close an open request. An active booking
+    // has to be released through the room-availability path so occupancy
+    // and every joined-room subscription stay consistent.
+    if (callerIsAdmin && !ADMIN_CANCELLABLE_STATUSES.has(status)) {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'This booking request is not open and cannot be cancelled directly.',
+      );
+    }
+
     // A student may withdraw only before the booking becomes active.
     //
     // After the booking is activated, the student has joined the room until
@@ -1139,8 +1180,24 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
     // -------------------------------------------------------------------
     // Money has already changed hands — the booking can no longer simply be
     // walked away from.
+    //
+    // The request fields and the payment document are both checked in this
+    // transaction. A legacy request can have stale payment fields, while a
+    // newly submitted payment always has a matching payment document. Both
+    // sources therefore have to agree before a cancellation is allowed.
     // -------------------------------------------------------------------
-    if (bookingIsActive || paymentAlreadyMade(data)) {
+    const paymentSnapshot = await transaction.get(
+      db.collection('payments').doc(requestId),
+    );
+    const paymentStatus = paymentSnapshot.exists
+      ? String(paymentSnapshot.get('status') || '')
+      : '';
+    if (
+      bookingIsActive ||
+      paymentAlreadyMade(data) ||
+      paymentStatus === 'submitted' ||
+      paymentStatus === 'verified'
+    ) {
       throw new functions.https.HttpsError(
         'failed-precondition',
         'This booking can no longer be cancelled because a payment has already ' +
@@ -1148,50 +1205,88 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
       );
     }
 
-    if (!callerIsOwner && !canStudentCancelBooking(status, data)) {
+    if (callerIsStudent && !canStudentCancelBooking(status, data)) {
       throw new functions.https.HttpsError(
         'failed-precondition',
         'This booking request cannot be cancelled by the student.',
       );
     }
 
+    const cancelledByRole = callerIsAdmin
+      ? 'admin'
+      : callerIsOwner
+      ? 'owner'
+      : 'student';
+
     transaction.update(ref, {
       status: 'cancelled',
       cancelledAt: firestore.FieldValue.serverTimestamp(),
       cancelledBy: uid,
+      cancelledByRole,
       cancellationReason: reason,
       updatedAt: firestore.FieldValue.serverTimestamp(),
     });
 
-    return data;
+    return { request: data, cancelledByRole };
   });
 
+  const request = cancellation.request;
+  const cancelledByRole = cancellation.cancelledByRole;
+
   // ---------------------------------------------------------------------
-  // The other party is told.
+  // The affected people are told.
   //
   // The cancel used to be completely silent: the owner approved a request,
   // the student cancelled it, and the owner kept waiting for a payment
-  // that was never going to arrive.
+  // that was never going to arrive. An administrator cancellation tells
+  // **both** parties, because neither of them performed the action.
   // ---------------------------------------------------------------------
-  const cancelledByOwner = request.ownerId === uid;
-  const other = cancelledByOwner ? request.studentId : request.ownerId;
+  if (cancelledByRole === 'admin') {
+    const body =
+      'A StayServe administrator cancelled the booking request' +
+      (reason ? `: ${reason}` : '.') +
+      ' The room is available again.';
+    const notificationData = {
+      requestId,
+      roomId: String(request.roomId || ''),
+    };
+    await Promise.all([
+      notify(
+        String(request.studentId || ''),
+        'Booking cancelled by StayServe',
+        body,
+        'joinRequest',
+        notificationData,
+      ),
+      notify(
+        String(request.ownerId || ''),
+        'Booking cancelled by StayServe',
+        body,
+        'joinRequest',
+        notificationData,
+      ),
+    ]);
+  } else {
+    const cancelledByOwner = cancelledByRole === 'owner';
+    const other = cancelledByOwner ? request.studentId : request.ownerId;
 
-  if (other && other !== uid) {
-    await notify(
-      other,
-      'Booking cancelled',
-      cancelledByOwner
-        ? 'The owner cancelled the booking request' +
-          (reason ? `: ${reason}` : '.') +
-          ' The room is available again.'
-        : 'The student cancelled the booking request. The room is available ' +
-          'again.',
-      'joinRequest',
-      { requestId, roomId: String(request.roomId || '') },
-    );
+    if (other && other !== uid) {
+      await notify(
+        other,
+        'Booking cancelled',
+        cancelledByOwner
+          ? 'The owner cancelled the booking request' +
+            (reason ? `: ${reason}` : '.') +
+            ' The room is available again.'
+          : 'The student cancelled the booking request. The room is available ' +
+            'again.',
+        'joinRequest',
+        { requestId, roomId: String(request.roomId || '') },
+      );
+    }
   }
 
-  return { success: true, status: 'cancelled' };
+  return { success: true, status: 'cancelled', cancelledByRole };
 });
 
 /**

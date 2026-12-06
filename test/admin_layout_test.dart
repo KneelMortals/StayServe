@@ -248,7 +248,7 @@ const LaunchPincodeConfig _launchConfig = LaunchPincodeConfig(
 ///
 /// The screens are rendered with **data** — the point of the test is the
 /// layout, and a list with long names is what used to break it.
-List<Override> _overrides() {
+List<Override> _overrides({List<JoinRequestModel>? requests}) {
   return [
     adminStatsProvider.overrideWith((ref) => Stream.value(_stats())),
     adminRecentRequestsProvider.overrideWith(
@@ -257,7 +257,7 @@ List<Override> _overrides() {
     adminUsersProvider.overrideWith((ref, filter) => Stream.value(_users)),
     adminRoomsProvider.overrideWith((ref, filter) => Stream.value(_rooms)),
     adminJoinRequestsProvider.overrideWith(
-      (ref, filter) => Stream.value(_requests),
+      (ref, filter) => Stream.value(requests ?? _requests),
     ),
     adminInvoicesProvider.overrideWith(
       (ref, filter) => Stream.value(_invoices),
@@ -298,6 +298,8 @@ Future<Object?> _render(
   required String path,
   required Widget screen,
   required Size size,
+  List<JoinRequestModel>? requests,
+  List<Override> additionalOverrides = const [],
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -310,7 +312,10 @@ Future<Object?> _render(
 
   await tester.pumpWidget(
     ProviderScope(
-      overrides: _overrides(),
+      overrides: [
+        ..._overrides(requests: requests),
+        ...additionalOverrides,
+      ],
       child: MaterialApp.router(
         routerConfig: router,
         theme: buildAppTheme(Brightness.light),
@@ -337,6 +342,19 @@ final List<MapEntry<String, Widget>> _screens = [
   MapEntry('/admin/settings', const AdminSettingsScreen()),
   MapEntry('/admin/launch-areas', const AdminLaunchAreasScreen()),
 ];
+
+/// Records an administrator cancellation without calling Firebase.
+class _RecordingAdminController extends AdminController {
+  String? cancelledRequestId;
+  String? cancellationReason;
+
+  @override
+  Future<String?> cancelJoinRequest(String requestId, {String? reason}) async {
+    cancelledRequestId = requestId;
+    cancellationReason = reason;
+    return null;
+  }
+}
 
 void main() {
   group('the admin screens fit on a small phone', () {
@@ -453,6 +471,173 @@ void main() {
           reason: '"${destination.label}" is missing in the drawer',
         );
       }
+    });
+  });
+
+  group('the admin document fallbacks', () {
+    test('uses Firestore document ids for legacy profiles and requests', () {
+      final user = adminUserFromDocument('legacy-user', {
+        'name': 'Legacy User',
+        'email': 'legacy@example.test',
+        'role': 'student',
+      });
+      final request = adminJoinRequestFromDocument('legacy-request', {
+        'roomId': 'room-1',
+        'studentId': 'student-1',
+        'ownerId': 'owner-1',
+        'status': 'owner_confirmed',
+      });
+
+      expect(user?.uid, 'legacy-user');
+      expect(request?.requestId, 'legacy-request');
+      expect(request?.status, JoinRequestStatus.ownerConfirmed);
+    });
+  });
+
+  group('the admin user search', () {
+    test('matches the name, email, phone and uid', () {
+      final byName = filterAdminUsers(_users, 'Dharmpal');
+      final byEmail = filterAdminUsers(_users, 'dhrampal99880@gmail.com');
+      final byPhone = filterAdminUsers(_users, '98765 43210');
+      final byUid = filterAdminUsers(_users, 'student-2');
+
+      expect(byName.map((user) => user.uid), ['owner-1']);
+      expect(byEmail.map((user) => user.uid), ['owner-1']);
+      expect(byPhone.length, _users.length);
+      expect(byUid.map((user) => user.uid), ['student-2']);
+    });
+
+    test('supports multiple search terms', () {
+      final result = filterAdminUsers(_users, 'owner dharmpal');
+
+      expect(result.map((user) => user.uid), ['owner-1']);
+    });
+
+    testWidgets('filters the visible user cards', (tester) async {
+      final error = await _render(
+        tester,
+        path: '/admin/users',
+        screen: const AdminUsersScreen(),
+        size: const Size(400, 800),
+      );
+      expect(error, isNull);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('admin-user-search')),
+        'dhrampal99880',
+      );
+      await tester.pump();
+
+      expect(find.text('Dharmpal Singh With A Very Long Name'), findsOneWidget);
+      expect(find.text('Shaurya Pratap Rai'), findsNothing);
+      expect(find.text('Banned Student'), findsNothing);
+    });
+
+    testWidgets('shows a clear empty-search state', (tester) async {
+      final error = await _render(
+        tester,
+        path: '/admin/users',
+        screen: const AdminUsersScreen(),
+        size: const Size(400, 800),
+      );
+      expect(error, isNull);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('admin-user-search')),
+        'no-such-user',
+      );
+      await tester.pump();
+
+      expect(find.text('No users match your search'), findsOneWidget);
+    });
+  });
+
+  group('the admin booking requests', () {
+    testWidgets('shows every request status at once', (tester) async {
+      final requests = [
+        _request(requestId: 'PENDING1', status: JoinRequestStatus.pending),
+        _request(
+          requestId: 'OWNER001',
+          status: JoinRequestStatus.ownerConfirmed,
+        ),
+        _request(
+          requestId: 'ACTIVE01',
+          status: JoinRequestStatus.adminReviewed,
+          advancePaid: true,
+        ),
+        _request(requestId: 'REJECT01', status: JoinRequestStatus.rejected),
+      ];
+
+      final error = await _render(
+        tester,
+        path: '/admin/requests',
+        screen: const AdminRequestsScreen(),
+        size: const Size(400, 800),
+        requests: requests,
+      );
+      expect(error, isNull);
+
+      expect(find.text('Request #PENDING1'), findsOneWidget);
+      expect(find.text('Request #OWNER001'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Request #ACTIVE01'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Request #ACTIVE01'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Request #REJECT01'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Request #REJECT01'), findsOneWidget);
+    });
+
+    testWidgets('confirms and sends an administrator cancellation', (
+      tester,
+    ) async {
+      final controller = _RecordingAdminController();
+      final error = await _render(
+        tester,
+        path: '/admin/requests',
+        screen: const AdminRequestsScreen(),
+        size: const Size(400, 800),
+        additionalOverrides: [
+          adminControllerProvider.overrideWith(() => controller),
+        ],
+      );
+      expect(error, isNull);
+
+      final cancelButton = find.byKey(
+        const ValueKey('cancel-booking-request-JRQ-1794513452376'),
+      );
+      expect(cancelButton, findsOneWidget);
+      await tester.ensureVisible(cancelButton);
+      await tester.tap(cancelButton);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Cancel booking request?'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('admin-cancel-request-reason')),
+        'The listing is no longer available',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-cancel-booking-request')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(controller.cancelledRequestId, 'JRQ-1794513452376');
+      expect(
+        controller.cancellationReason,
+        'The listing is no longer available',
+      );
+      expect(
+        find.text('Booking request JRQ-1794513452376 was cancelled.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 

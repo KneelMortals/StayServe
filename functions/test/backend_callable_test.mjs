@@ -514,6 +514,188 @@ async function testOwnerApprovalAndCancellationUseLiveRole() {
   );
 }
 
+async function testAdminCanCancelOpenBookingRequests() {
+  section('a live admin can cancel an open booking request');
+
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedRequest('JRQ-ADMIN-CANCEL', {
+    status: 'ownerConfirmed',
+  });
+
+  const result = await invoke(
+    cancelJoinRequest,
+    {
+      requestId: 'JRQ-ADMIN-CANCEL',
+      reason: 'The listing is no longer available',
+    },
+    'admin-1',
+  );
+  check('the admin cancellation succeeded', result.success, true);
+  check('the cancellation was made by an admin', result.cancelledByRole, 'admin');
+
+  const request = await db.collection('joinRequests').doc('JRQ-ADMIN-CANCEL').get();
+  check('the admin cancelled the request', request.get('status'), 'cancelled');
+  check('the cancelling admin was recorded', request.get('cancelledBy'), 'admin-1');
+  check('the cancelling role was recorded', request.get('cancelledByRole'), 'admin');
+  check(
+    'the cancellation reason was recorded',
+    request.get('cancellationReason'),
+    'The listing is no longer available',
+  );
+
+  const notifications = (await db.collection('notifications').get()).docs.filter(
+    (doc) => doc.get('data')?.requestId === 'JRQ-ADMIN-CANCEL',
+  );
+  check(
+    'both booking parties were notified',
+    notifications.map((doc) => doc.get('userId')).sort(),
+    ['owner-1', 'student-1'],
+  );
+  check(
+    'the admin cancellation notification has the administrator wording',
+    notifications.every(
+      (doc) => doc.get('title') === 'Booking cancelled by StayServe',
+    ),
+    true,
+  );
+  check(
+    'the cancellation reason was included in the notification',
+    notifications.every((doc) =>
+      String(doc.get('body') || '').includes(
+        'The listing is no longer available',
+      ),
+    ),
+    true,
+  );
+
+  // -------------------------------------------------------------------
+  // An unrelated tenant may not cancel somebody else's request.
+  // -------------------------------------------------------------------
+  await reset();
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedUser('outsider-1', 'student');
+  await seedRequest('JRQ-ADMIN-OUTSIDER', {
+    status: 'ownerConfirmed',
+  });
+  await expectDenied(
+    'an unrelated tenant cannot cancel the request',
+    () =>
+      invoke(
+        cancelJoinRequest,
+        { requestId: 'JRQ-ADMIN-OUTSIDER' },
+        'outsider-1',
+      ),
+    'permission-denied',
+  );
+  check(
+    'the outsider did not cancel the request',
+    (await db.collection('joinRequests').doc('JRQ-ADMIN-OUTSIDER').get()).get('status'),
+    'ownerConfirmed',
+  );
+
+  // -------------------------------------------------------------------
+  // The live role is checked again in the transaction which writes the
+  // cancellation. A demotion after the preflight check must still win.
+  // -------------------------------------------------------------------
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedRequest('JRQ-ADMIN-DEMOTED', {
+    status: 'ownerConfirmed',
+  });
+
+  const originalRunTransaction = db.runTransaction;
+  let demoted = false;
+  db.runTransaction = async (updateFunction) => {
+    if (!demoted) {
+      demoted = true;
+      await db.collection('users').doc('admin-1').update({ role: 'student' });
+    }
+    return originalRunTransaction.call(db, updateFunction);
+  };
+  try {
+    await expectDenied(
+      'a demoted admin cannot cancel the request',
+      () =>
+        invoke(
+          cancelJoinRequest,
+          { requestId: 'JRQ-ADMIN-DEMOTED' },
+          'admin-1',
+        ),
+      'permission-denied',
+    );
+  } finally {
+    db.runTransaction = originalRunTransaction;
+  }
+  check(
+    'the demoted admin did not cancel the request',
+    (await db.collection('joinRequests').doc('JRQ-ADMIN-DEMOTED').get()).get('status'),
+    'ownerConfirmed',
+  );
+
+  // -------------------------------------------------------------------
+  // An active booking is released through the room-availability path, and
+  // a submitted payment is settled through the payment flow. Neither can
+  // be hidden behind a direct cancellation.
+  // -------------------------------------------------------------------
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedRequest('JRQ-ADMIN-ACTIVE', {
+    status: 'adminReviewed',
+    advancePaid: true,
+    advancePaymentStatus: 'verified',
+  });
+  await expectDenied(
+    'an admin cannot cancel an active booking directly',
+    () =>
+      invoke(
+        cancelJoinRequest,
+        { requestId: 'JRQ-ADMIN-ACTIVE' },
+        'admin-1',
+      ),
+    'failed-precondition',
+  );
+
+  await seedRequest('JRQ-ADMIN-PAID', {
+    status: 'studentConfirmed',
+  });
+  await db.collection('payments').doc('JRQ-ADMIN-PAID').set({
+    requestId: 'JRQ-ADMIN-PAID',
+    studentId: 'student-1',
+    ownerId: 'owner-1',
+    roomId: 'RM-1',
+    amount: 1500,
+    feePercentage: 30,
+    reference: 'UPI-ADMIN-PAID',
+    method: 'upi',
+    payer: 'owner',
+    feeWaived: false,
+    status: 'submitted',
+  });
+  await expectDenied(
+    'an admin cannot cancel a request with a submitted payment',
+    () =>
+      invoke(
+        cancelJoinRequest,
+        { requestId: 'JRQ-ADMIN-PAID' },
+        'admin-1',
+      ),
+    'failed-precondition',
+  );
+  check(
+    'the request with a submitted payment stayed open',
+    (await db.collection('joinRequests').doc('JRQ-ADMIN-PAID').get()).get('status'),
+    'studentConfirmed',
+  );
+}
+
 async function testRoleChangeCancelsOwnerSideRequests() {
   section('a role change inspects owner-side requests');
 
@@ -12737,6 +12919,7 @@ async function main() {
   await testBlocksStopBookingProgressionButAllowClosure();
   await testBlockedPaymentCanStillBeRejectedByTheAdmin();
   await testOwnerApprovalAndCancellationUseLiveRole();
+  await testAdminCanCancelOpenBookingRequests();
   await testRoleChangeCancelsOwnerSideRequests();
   await testWaivedPaymentStillRequiresAParty();
   await testRejectedPaymentCannotResurrectTerminalRequest();

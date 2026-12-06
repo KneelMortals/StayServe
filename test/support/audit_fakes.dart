@@ -396,6 +396,9 @@ class FakeAdminRepository extends AdminRepository {
   Future<void> updateUserRole(String uid, UserRole newRole) async {}
 
   @override
+  Future<void> cancelJoinRequest(String requestId, {String? reason}) async {}
+
+  @override
   Future<void> banUser(String uid, {String? reason}) async {}
 
   @override

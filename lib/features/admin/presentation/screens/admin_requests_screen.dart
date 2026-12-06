@@ -20,12 +20,18 @@ class _AdminRequestsScreenState extends ConsumerState<AdminRequestsScreen> {
   /// Currently applied status filter. `null` means "all statuses".
   JoinRequestStatus? _statusFilter;
 
+  /// The request whose cancellation is currently running.
+  ///
+  /// Only one request may be changed at a time. The id keeps the rest of the
+  /// list responsive while the server verifies the state transition.
+  String? _busyRequestId;
+
   @override
   Widget build(BuildContext context) {
     final requestsAsync = ref.watch(adminJoinRequestsProvider(_statusFilter));
 
     return AdminScaffold(
-      title: 'Join Requests',
+      title: 'Booking Requests',
       actions: [
         IconButton(
           icon: const Icon(Icons.filter_list),
@@ -36,7 +42,7 @@ class _AdminRequestsScreenState extends ConsumerState<AdminRequestsScreen> {
       body: requestsAsync.when(
         data: (requests) {
           if (requests.isEmpty) {
-            return const Center(child: Text('No join requests found'));
+            return const Center(child: Text('No booking requests found'));
           }
           return RefreshIndicator(
             onRefresh: () async {
@@ -50,10 +56,16 @@ class _AdminRequestsScreenState extends ConsumerState<AdminRequestsScreen> {
             child: ListView.builder(
               padding: const EdgeInsets.all(AppSpacing.md),
               itemCount: requests.length,
-              itemBuilder: (context, index) => _AdminRequestCard(
-                request: requests[index],
-                onOpenPayments: () => context.go('/admin/payments'),
-              ),
+              itemBuilder: (context, index) {
+                final request = requests[index];
+                return _AdminRequestCard(
+                  request: request,
+                  isCancelling: _busyRequestId == request.requestId,
+                  actionsDisabled: _busyRequestId != null,
+                  onOpenPayments: () => context.go('/admin/payments'),
+                  onCancel: () => _confirmCancelRequest(request),
+                );
+              },
             ),
           );
         },
@@ -61,6 +73,38 @@ class _AdminRequestsScreenState extends ConsumerState<AdminRequestsScreen> {
         error: (error, stack) => Center(child: Text('Error: $error')),
       ),
     );
+  }
+
+  /// Asks for confirmation and cancels one open booking request.
+  ///
+  /// The reason is optional, but it is sent to the server and shown to the
+  /// student and the room owner in their notification.
+  Future<void> _confirmCancelRequest(JoinRequestModel request) async {
+    final result = await showDialog<({bool confirmed, String reason})>(
+      context: context,
+      builder: (_) => _CancelRequestDialog(request: request),
+    );
+    if (result == null || !result.confirmed || !mounted) return;
+
+    setState(() => _busyRequestId = request.requestId);
+    try {
+      final error = await ref
+          .read(adminControllerProvider.notifier)
+          .cancelJoinRequest(
+            request.requestId,
+            reason: result.reason.trim().isEmpty ? null : result.reason.trim(),
+          );
+      if (!mounted) return;
+      if (context.showErrorIfAny(error)) return;
+
+      context.showSuccessSnackBar(
+        'Booking request ${request.requestId} was cancelled.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _busyRequestId = null);
+      }
+    }
   }
 
   Future<void> _showStatusFilter(BuildContext context) async {
@@ -77,13 +121,90 @@ class _AdminRequestsScreenState extends ConsumerState<AdminRequestsScreen> {
   }
 }
 
+/// Confirms an administrator cancellation and captures an optional reason.
+///
+/// The controller belongs to this dialog state and is disposed with it. A
+/// controller created by the screen would leak every time an administrator
+/// opened the confirmation dialog.
+class _CancelRequestDialog extends StatefulWidget {
+  final JoinRequestModel request;
+
+  const _CancelRequestDialog({required this.request});
+
+  @override
+  State<_CancelRequestDialog> createState() => _CancelRequestDialogState();
+}
+
+class _CancelRequestDialogState extends State<_CancelRequestDialog> {
+  final TextEditingController _reasonController = TextEditingController();
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Cancel booking request?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Request ${widget.request.requestId} will be closed and both the '
+            'student and the room owner will be notified. This action cannot '
+            'be undone.',
+          ),
+          const SizedBox(height: AppSpacing.md),
+          TextField(
+            key: const ValueKey('admin-cancel-request-reason'),
+            controller: _reasonController,
+            maxLength: 300,
+            maxLines: 3,
+            textInputAction: TextInputAction.newline,
+            decoration: const InputDecoration(
+              labelText: 'Reason (optional)',
+              hintText: 'Explain why the request is being cancelled',
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Keep request'),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-cancel-booking-request'),
+          onPressed: () => Navigator.of(
+            context,
+          ).pop((confirmed: true, reason: _reasonController.text.trim())),
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(context).colorScheme.error,
+            foregroundColor: Theme.of(context).colorScheme.onError,
+          ),
+          child: const Text('Cancel request'),
+        ),
+      ],
+    );
+  }
+}
+
 class _AdminRequestCard extends ConsumerWidget {
   final JoinRequestModel request;
   final VoidCallback onOpenPayments;
+  final VoidCallback onCancel;
+  final bool isCancelling;
+  final bool actionsDisabled;
 
   const _AdminRequestCard({
     required this.request,
     required this.onOpenPayments,
+    required this.onCancel,
+    required this.isCancelling,
+    required this.actionsDisabled,
   });
 
   @override
@@ -251,6 +372,21 @@ class _AdminRequestCard extends ConsumerWidget {
                   onPressed: onOpenPayments,
                   isFullWidth: true,
                   type: ButtonType.primary,
+                ),
+              ),
+            ],
+            if (request.canBeCancelled) ...[
+              const SizedBox(height: AppSpacing.md),
+              SizedBox(
+                width: 220,
+                child: AppButton(
+                  key: ValueKey('cancel-booking-request-${request.requestId}'),
+                  label: 'Cancel request',
+                  icon: const Icon(Icons.cancel_outlined),
+                  onPressed: actionsDisabled ? null : onCancel,
+                  isLoading: isCancelling,
+                  isFullWidth: true,
+                  type: ButtonType.danger,
                 ),
               ),
             ],

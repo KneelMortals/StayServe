@@ -259,6 +259,25 @@ class AdminController extends AsyncNotifier<void> {
     return error;
   }
 
+  /// Cancels an open, unpaid booking request.
+  ///
+  /// The administrator may close a request which has not reached the
+  /// payment stage. The server performs the authoritative state and payment
+  /// checks before it changes the request.
+  Future<String?> cancelJoinRequest(String requestId, {String? reason}) async {
+    final error = await _run(
+      () => ref
+          .read(adminRepositoryProvider)
+          .cancelJoinRequest(requestId, reason: reason),
+    );
+    if (error == null) {
+      ref.invalidate(adminJoinRequestsProvider);
+      ref.invalidate(adminRecentRequestsProvider);
+      ref.invalidate(adminStatsProvider);
+    }
+    return error;
+  }
+
   Future<String?> markInvoicePaid(
     String invoiceId, {
     String? paymentReference,

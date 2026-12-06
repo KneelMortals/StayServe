@@ -8,6 +8,35 @@ import '../providers/admin_providers.dart';
 import '../widgets/admin_message_dialog.dart';
 import '../widgets/admin_scaffold.dart';
 
+/// Filters the administrator's user list by the entered search text.
+///
+/// Every whitespace-separated term has to match one of the searchable
+/// profile fields. This makes queries such as `owner rahul` useful while
+/// still allowing a single name, e-mail address, phone number or uid to be
+/// searched directly.
+List<UserModel> filterAdminUsers(Iterable<UserModel> users, String query) {
+  final terms = query
+      .trim()
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((term) => term.isNotEmpty)
+      .toList(growable: false);
+  if (terms.isEmpty) return users.toList(growable: false);
+
+  return users
+      .where((user) {
+        final searchableText = [
+          user.name,
+          user.email,
+          user.phone ?? '',
+          user.uid,
+          user.role.displayName,
+        ].join(' ').toLowerCase();
+        return terms.every(searchableText.contains);
+      })
+      .toList(growable: false);
+}
+
 class AdminUsersScreen extends ConsumerStatefulWidget {
   const AdminUsersScreen({super.key});
 
@@ -18,6 +47,21 @@ class AdminUsersScreen extends ConsumerStatefulWidget {
 class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
   /// Currently applied role filter. `null` means "all roles".
   UserRole? _roleFilter;
+
+  /// The administrator's search text.
+  ///
+  /// The search is applied to the loaded users in memory. Firestore cannot
+  /// perform a case-insensitive substring search over a profile name,
+  /// e-mail address, phone number or uid, so doing it on the server would
+  /// make only exact uid lookups possible.
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -32,58 +76,112 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
           onPressed: () => _showRoleFilter(context),
         ),
       ],
-      body: usersAsync.when(
-        data: (users) {
-          if (users.isEmpty) {
-            return const Center(child: Text('No users found'));
-          }
-          return RefreshIndicator(
-            onRefresh: () async {
-              // The indicator has to wait for the **new** data —
-              // `invalidate` returns nothing, so the spinner
-              // disappeared while the list was still loading.
-              final _ = await ref.refresh(
-                adminUsersProvider(_roleFilter).future,
-              );
-            },
-            child: ListView.builder(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              itemCount: users.length,
-              itemBuilder: (context, index) {
-                final user = users[index];
-                return _UserCard(
-                  user: user,
-                  onToggleActive: (isActive) async {
-                    if (isActive) {
-                      final error = await ref
-                          .read(adminControllerProvider.notifier)
-                          .unbanUser(user.uid);
-                      if (!context.mounted) return;
-                      context.showErrorIfAny(error);
-                    } else {
-                      _showBanDialog(context, ref, user);
-                    }
-                  },
-                  onMessage: () => _messageUser(context, user),
-                  onChangeRole: (newRole) async {
-                    final error = await ref
-                        .read(adminControllerProvider.notifier)
-                        .updateUserRole(user.uid, newRole);
-                    if (!context.mounted) return;
-                    context.showErrorIfAny(error);
-                  },
-                  onScheduleDeletion: () =>
-                      _confirmScheduleDeletion(context, ref, user),
-                  onCancelDeletion: () =>
-                      _confirmCancelDeletion(context, ref, user),
-                  onDeleteNow: () => _confirmDeleteUser(context, ref, user),
-                );
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.md,
+              0,
+            ),
+            child: TextField(
+              key: const ValueKey('admin-user-search'),
+              controller: _searchController,
+              autocorrect: false,
+              enableSuggestions: false,
+              textInputAction: TextInputAction.search,
+              decoration: InputDecoration(
+                labelText: 'Search users',
+                hintText: 'Name, email, phone or user ID',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _searchController.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: 'Clear search',
+                        icon: const Icon(Icons.clear),
+                        onPressed: () {
+                          _searchController.clear();
+                          if (!mounted) return;
+                          setState(() => _searchQuery = '');
+                        },
+                      ),
+                border: const OutlineInputBorder(),
+              ),
+              onChanged: (value) {
+                if (!mounted) return;
+                setState(() => _searchQuery = value);
               },
             ),
-          );
-        },
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, stack) => Center(child: Text('Error: $error')),
+          ),
+          Expanded(
+            child: usersAsync.when(
+              data: (users) {
+                final visibleUsers = filterAdminUsers(users, _searchQuery);
+                if (visibleUsers.isEmpty) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      child: Text(
+                        users.isEmpty
+                            ? 'No users found'
+                            : 'No users match your search',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    // The indicator has to wait for the **new** data —
+                    // `invalidate` returns nothing, so the spinner
+                    // disappeared while the list was still loading.
+                    final _ = await ref.refresh(
+                      adminUsersProvider(_roleFilter).future,
+                    );
+                  },
+                  child: ListView.builder(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    itemCount: visibleUsers.length,
+                    itemBuilder: (context, index) {
+                      final user = visibleUsers[index];
+                      return _UserCard(
+                        user: user,
+                        onToggleActive: (isActive) async {
+                          if (isActive) {
+                            final error = await ref
+                                .read(adminControllerProvider.notifier)
+                                .unbanUser(user.uid);
+                            if (!context.mounted) return;
+                            context.showErrorIfAny(error);
+                          } else {
+                            _showBanDialog(context, ref, user);
+                          }
+                        },
+                        onMessage: () => _messageUser(context, user),
+                        onChangeRole: (newRole) async {
+                          final error = await ref
+                              .read(adminControllerProvider.notifier)
+                              .updateUserRole(user.uid, newRole);
+                          if (!context.mounted) return;
+                          context.showErrorIfAny(error);
+                        },
+                        onScheduleDeletion: () =>
+                            _confirmScheduleDeletion(context, ref, user),
+                        onCancelDeletion: () =>
+                            _confirmCancelDeletion(context, ref, user),
+                        onDeleteNow: () =>
+                            _confirmDeleteUser(context, ref, user),
+                      );
+                    },
+                  ),
+                );
+              },
+              loading: () => const Center(child: CircularProgressIndicator()),
+              error: (error, stack) => Center(child: Text('Error: $error')),
+            ),
+          ),
+        ],
       ),
     );
   }

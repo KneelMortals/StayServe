@@ -423,6 +423,10 @@ class FakeAdminController extends admin.AdminController {
   }) async => null;
 
   @override
+  Future<String?> cancelJoinRequest(String requestId, {String? reason}) async =>
+      null;
+
+  @override
   Future<String?> markInvoicePaid(
     String invoiceId, {
     String? paymentReference,

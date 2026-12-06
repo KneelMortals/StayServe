@@ -1033,7 +1033,7 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
             const SizedBox(height: AppSpacing.sm),
           ],
           AppButton(
-            label: 'Contact Owner',
+            label: 'Message owner',
             onPressed: !interactionReady || contactBlocked
                 ? null
                 : () => _openChat(context, room),
@@ -1073,7 +1073,7 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
       children: [
         Expanded(
           child: AppButton(
-            label: 'Contact Owner',
+            label: 'Message owner',
             onPressed: !interactionReady || contactBlocked
                 ? null
                 : () => _openChat(context, room),

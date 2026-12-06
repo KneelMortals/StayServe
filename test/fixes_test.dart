@@ -18,6 +18,7 @@ import 'package:stayserve/features/messaging/presentation/providers/messaging_pr
 import 'package:stayserve/features/students/presentation/providers/student_providers.dart';
 import 'package:stayserve/features/students/presentation/screens/room_detail_screen.dart';
 import 'package:stayserve/firebase/functions/functions_service.dart';
+import 'package:stayserve/firebase/messaging/conversation_repository.dart';
 import 'package:stayserve/firebase/payments/payment_repository.dart';
 import 'package:stayserve/firebase/student/student_join_request_repository.dart';
 import 'package:stayserve/firebase/student/student_repository.dart';
@@ -48,6 +49,41 @@ class _FakeStudentRepository extends StudentRepository {
 class _FakeLocationNotifier extends UserLocationNotifier {
   @override
   UserLocation? build() => null;
+}
+
+/// Records the identifiers used to open a room-owner conversation.
+class _RecordingConversationRepository extends ConversationRepository {
+  _RecordingConversationRepository()
+    : super(
+        firestore: _FakeFirestore(),
+        auth: MockFirebaseAuth(),
+        functions: _NeverCalledFunctionsService(),
+      );
+
+  String? openedPeerId;
+  String? openedRoomId;
+  String? openedRequestId;
+
+  @override
+  Future<ConversationOpenResult> openConversation(
+    String otherUserId, {
+    String? roomId,
+    String? requestId,
+  }) async {
+    openedPeerId = otherUserId;
+    openedRoomId = roomId;
+    openedRequestId = requestId;
+    return ConversationOpenResult(
+      conversationId: 'conversation-1',
+      peerId: otherUserId,
+      peerName: 'Meera Nair',
+      peerRole: 'owner',
+      roomId: roomId ?? '',
+      roomTitle: 'Test room',
+      requestId: requestId,
+      canSend: true,
+    );
+  }
 }
 
 RoomModel _room({String ownerId = 'owner-1', List<String> images = const []}) {
@@ -121,7 +157,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.widgetWithText(AppButton, 'Request to Book'), findsNothing);
-      expect(find.widgetWithText(AppButton, 'Contact Owner'), findsNothing);
+      expect(find.widgetWithText(AppButton, 'Message owner'), findsNothing);
     });
 
     testWidgets('a student still gets the booking button', (tester) async {
@@ -199,6 +235,84 @@ void main() {
         findsOneWidget,
       );
       expect(find.widgetWithText(AppButton, 'Request to Book'), findsNothing);
+    });
+  });
+
+  group('room-owner messaging', () {
+    testWidgets('a student opens the owner conversation with the room id', (
+      tester,
+    ) async {
+      final user = MockUser(uid: 'student-1', email: 'student@example.com');
+      final repository = _RecordingConversationRepository();
+      final router = GoRouter(
+        initialLocation: '/room/room-1',
+        routes: [
+          GoRoute(
+            path: '/room/:roomId',
+            builder: (context, state) =>
+                RoomDetailScreen(roomId: state.pathParameters['roomId']!),
+          ),
+          GoRoute(
+            path: '/chat/:conversationId',
+            builder: (context, state) => Scaffold(
+              body: Text(
+                'Opened ${state.uri.queryParameters['peer']} '
+                '${state.uri.queryParameters['room']}',
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentUserProvider.overrideWithValue(user),
+            currentUserRoleProvider.overrideWithValue(UserRole.student),
+            authStateProvider.overrideWith((ref) => Stream.value(user)),
+            roomProvider.overrideWith(
+              (ref, roomId) => Stream.value(_room(ownerId: 'owner-1')),
+            ),
+            myJoinRequestsProvider.overrideWith(
+              (ref) => Stream.value(const []),
+            ),
+            roomContactDetailsProvider.overrideWith(
+              (ref, roomId) async => const RoomContactDetails(
+                roomId: 'room-1',
+                roomTitle: 'Test room',
+                ownerId: 'owner-1',
+                ownerName: 'Meera Nair',
+                canContact: true,
+              ),
+            ),
+            conversationRepositoryProvider.overrideWithValue(repository),
+            userLocationProvider.overrideWith(_FakeLocationNotifier.new),
+            studentRepositoryProvider.overrideWithValue(
+              _FakeStudentRepository(),
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final messageButton = find.widgetWithText(AppButton, 'Message owner');
+      expect(messageButton, findsOneWidget);
+      await tester.dragUntilVisible(
+        messageButton,
+        find.byType(CustomScrollView),
+        const Offset(0, -400),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(messageButton);
+      await tester.pumpAndSettle();
+
+      expect(repository.openedPeerId, 'owner-1');
+      expect(repository.openedRoomId, 'room-1');
+      expect(repository.openedRequestId, isNull);
+      expect(find.text('Opened owner-1 room-1'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -328,7 +442,7 @@ void main() {
       );
       expect(
         tester
-            .widget<AppButton>(find.widgetWithText(AppButton, 'Contact Owner'))
+            .widget<AppButton>(find.widgetWithText(AppButton, 'Message owner'))
             .onPressed,
         isNull,
       );
@@ -374,7 +488,7 @@ void main() {
       expect(find.text('Checking contact status…'), findsOneWidget);
       expect(
         tester
-            .widget<AppButton>(find.widgetWithText(AppButton, 'Contact Owner'))
+            .widget<AppButton>(find.widgetWithText(AppButton, 'Message owner'))
             .onPressed,
         isNull,
       );
@@ -440,7 +554,7 @@ void main() {
 
       expect(
         tester
-            .widget<AppButton>(find.widgetWithText(AppButton, 'Contact Owner'))
+            .widget<AppButton>(find.widgetWithText(AppButton, 'Message owner'))
             .onPressed,
         isNull,
       );

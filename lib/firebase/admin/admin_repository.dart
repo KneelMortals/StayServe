@@ -69,6 +69,49 @@ class AccountDeletionResult {
   }
 }
 
+/// Parses one administrator user document.
+///
+/// The Firestore document id is the canonical user id. Some legacy profiles
+/// did not repeat it in their payload, so the id is restored before the
+/// model is parsed. A malformed document returns `null` instead of breaking
+/// the complete user list.
+UserModel? adminUserFromDocument(
+  String documentId,
+  Map<String, dynamic> documentData,
+) {
+  try {
+    final data = Map<String, dynamic>.from(documentData);
+    final uid = data['uid'];
+    if (uid is! String || uid.trim().isEmpty) {
+      data['uid'] = documentId;
+    }
+    return UserModel.fromJson(data);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Parses one administrator booking-request document.
+///
+/// The Firestore document id is authoritative. Older request documents did
+/// not always repeat it in their payload; without this fallback they would
+/// be visible in the admin list but impossible to select or cancel.
+JoinRequestModel? adminJoinRequestFromDocument(
+  String documentId,
+  Map<String, dynamic> documentData,
+) {
+  try {
+    final data = Map<String, dynamic>.from(documentData);
+    final requestId = data['requestId'];
+    if (requestId is! String || requestId.trim().isEmpty) {
+      data['requestId'] = documentId;
+    }
+    return JoinRequestModel.fromJson(data);
+  } catch (_) {
+    return null;
+  }
+}
+
 class AdminRepository {
   final FirebaseFirestore _firestore;
   final FirebaseFunctions _functions;
@@ -196,14 +239,7 @@ class AdminRepository {
     }
     return query.snapshots().map(
       (snapshot) => snapshot.docs
-          .map((doc) {
-            // One malformed user document must not break the whole list.
-            try {
-              return UserModel.fromJson(doc.data());
-            } catch (_) {
-              return null;
-            }
-          })
+          .map((doc) => adminUserFromDocument(doc.id, doc.data()))
           .whereType<UserModel>()
           .toList(),
     );
@@ -352,24 +388,27 @@ class AdminRepository {
   Stream<List<JoinRequestModel>> watchAllJoinRequests({
     JoinRequestStatus? statusFilter,
   }) {
-    Query<Map<String, dynamic>> query = _firestore
-        .collection('joinRequests')
-        .orderBy('createdAt', descending: true);
-    if (statusFilter != null) {
-      query = query.where('status', isEqualTo: statusFilter.value);
-    }
-    return query.snapshots().map(
-      (snapshot) => snapshot.docs
-          .map((doc) {
-            try {
-              return JoinRequestModel.fromJson(doc.data());
-            } catch (_) {
-              return null;
-            }
-          })
+    // The complete collection is read without a server-side status filter.
+    //
+    // An equality filter never matches a request whose legacy status field
+    // is missing or uses an older spelling, and combining it with an
+    // ordering also depends on a deployed composite index. The admin page
+    // has to show **every** booking request, so the status filter is
+    // applied after the documents have been parsed and normalized.
+    return _firestore.collection('joinRequests').snapshots().map((snapshot) {
+      var requests = snapshot.docs
+          .map((doc) => adminJoinRequestFromDocument(doc.id, doc.data()))
           .whereType<JoinRequestModel>()
-          .toList(),
-    );
+          .toList();
+
+      requests.sort((left, right) => right.createdAt.compareTo(left.createdAt));
+      if (statusFilter != null) {
+        requests = requests
+            .where((request) => request.status == statusFilter)
+            .toList();
+      }
+      return requests;
+    });
   }
 
   /// The **most recent** booking requests, together with the room and the
@@ -486,6 +525,26 @@ class AdminRepository {
     } catch (e) {
       AppLogger.warning('Cloud Function adminReviewRequest failed', error: e);
       throw Exception(_readableError(e, 'Could not review the request'));
+    }
+  }
+
+  /// Cancels an open, unpaid booking request as a live administrator.
+  ///
+  /// The cancellation is server-owned. The backend re-checks the live admin
+  /// role, the request state and the payment state in one transaction, so a
+  /// request cannot be cancelled underneath a submitted payment.
+  Future<void> cancelJoinRequest(String requestId, {String? reason}) async {
+    try {
+      final callable = _functions.httpsCallable('cancelJoinRequest');
+      await callable.call({
+        'requestId': requestId,
+        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
+      });
+    } catch (e) {
+      AppLogger.warning('Cloud Function cancelJoinRequest failed', error: e);
+      throw Exception(
+        _readableError(e, 'Could not cancel the booking request'),
+      );
     }
   }
 
