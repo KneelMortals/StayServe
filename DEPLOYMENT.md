@@ -1059,6 +1059,26 @@ java -jar bundletool.jar get-size total --apks=stayserve.apks \
   | dart run tools/check_android_bundle_size.dart --max-bytes 40000000
 ```
 
+#### The contents of the release APKs
+
+A release APK has to carry the AOT library of the Dart code
+(`lib/<abi>/libapp.so`) and the engine (`lib/<abi>/libflutter.so`). An APK
+without them cannot start the app: the Flutter engine finds no code to run.
+
+The size limit does **not** catch such an APK — it is *smaller* without the
+library, so it passes the limit easily. The check below looks inside the
+archives:
+
+```bash
+dart run tools/check_release_apk_contents.dart
+```
+
+The CI runs it after the build of the split APKs. When a build of this
+machine produced such an APK, the state of the build folder was a mixture of
+two builds; a build from scratch (`rm -rf build/app`) fixed it. The order of
+the builds matters as well: the **App Bundle first**, the split APKs after
+it — the same order as the CI uses.
+
 #### The CI secrets
 
 The CI uses the same key when the repository has these secrets:

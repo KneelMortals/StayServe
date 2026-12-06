@@ -184,6 +184,13 @@ jobs:
         # Flutter ABI flags.
         run: tools/run_gradle_command_with_retry.sh flutter build apk --release --split-per-abi
 
+      - name: Verify that the release APKs carry the AOT library
+        # An APK without the AOT library of the Dart code cannot start the
+        # app: the Flutter engine finds no code to run. The size limit
+        # below does not catch it — the APK is *smaller* without the
+        # library, so it passes the limit easily.
+        run: dart run tools/check_release_apk_contents.dart
+
       - name: Verify the Android release APK signature
         # A release artifact which is signed with the debug key must never
         # reach the Play Store. The check reads the signer of the built
