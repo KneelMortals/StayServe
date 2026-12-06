@@ -8,10 +8,7 @@
 //
 //   node tools/payment_probe.mjs
 
-import os from 'os';
-import fs from 'fs';
-import path from 'path';
-import { execFileSync } from 'node:child_process';
+import { accessToken as cliAccessToken, refreshWithFirebaseCli } from './firebase_cli_token.mjs';
 
 import { appCheckHeaders, assertAppCheckConfigured } from './app_check.mjs';
 import { prepareVerifiedPhoneIdentity } from './live_test_identity.mjs';
@@ -34,18 +31,14 @@ const OWNER_PHONE = String(
   process.env.STAYSERVE_SMOKE_PHONE_OWNER || '+15555550105',
 ).trim();
 
-function firebaseToken() {
-  try {
-    execFileSync('firebase', ['projects:list', '--project', PROJ], {
-      stdio: 'ignore',
-      timeout: 120000,
-    });
-  } catch {
-    /* the stored token may still work */
-  }
-  const p = path.join(os.homedir(), '.config/configstore/firebase-tools.json');
-  const store = JSON.parse(fs.readFileSync(p, 'utf8'));
-  return store.tokens?.access_token;
+/// The access token of the Firebase CLI — refreshed when it is old.
+///
+/// The refresh lives in `tools/firebase_cli_token.mjs`, so every tool of
+/// the project uses the same one and the same store.
+async function firebaseToken() {
+  return cliAccessToken({
+    cliFallback: () => refreshWithFirebaseCli(PROJ),
+  });
 }
 
 async function identity(pathname, body) {
@@ -126,7 +119,7 @@ function field(doc, key) {
 }
 
 async function deleteUser(uid) {
-  const token = firebaseToken();
+  const token = await firebaseToken();
   // The project has to be part of the path.
   //
   // The endpoint without it (`/v1/accounts:delete`) belongs to the
@@ -171,7 +164,7 @@ async function prepareLiveProfile(account, role) {
 
 async function main() {
   assertAppCheckConfigured();
-  oauth = firebaseToken();
+  oauth = await firebaseToken();
 
   student = await signUp(STUDENT_EMAIL);
   owner = await signUp(OWNER_EMAIL);

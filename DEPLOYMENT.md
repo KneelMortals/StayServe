@@ -1487,6 +1487,40 @@ provider adds it again within a few seconds.
 
 ---
 
+### 7.7 The production check prints an **empty** database
+
+The check of the production data
+
+```bash
+node tools/production_state.mjs
+```
+
+prints `0 document(s)` for **every** collection — and the app seems to have
+lost every user, every room and every message. Nothing is lost.
+
+The cause is an **expired access token**. The token of the Firebase CLI is
+only valid for an hour; afterwards the API answers with `401`, and the
+script used to print the empty answer of the API as if it were the content
+of the database. A deleted database and an expired token looked exactly the
+same.
+
+The tools refresh the token now — with the helper
+`tools/firebase_cli_token.mjs`, which every tool of the project uses:
+
+```bash
+node --test tools/firebase_cli_token_test.mjs   # the tests of the helper
+```
+
+The check also **fails loudly** now: a request which the API refuses ends
+the script with an error instead of a list of zeroes. When the refresh
+itself fails, the error names the way out:
+
+```bash
+firebase login --reauth
+```
+
+---
+
 ## 8. Promoting a user to admin
 
 The app can **never** hand out the first admin role on its own:

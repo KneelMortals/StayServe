@@ -9,9 +9,7 @@
 //
 // Usage: node mobile_e2e.mjs <phone>
 
-import os from 'os';
-import fs from 'fs';
-import path from 'path';
+import { accessToken as cliAccessToken, refreshWithFirebaseCli } from './firebase_cli_token.mjs';
 
 import { appCheckHeaders, assertAppCheckConfigured } from './app_check.mjs';
 
@@ -31,12 +29,14 @@ async function json(url, opts = {}) {
   }
 }
 
-function firebaseToken() {
-  const p = path.join(os.homedir(), '.config/configstore/firebase-tools.json');
-  const store = JSON.parse(fs.readFileSync(p, 'utf8'));
-  const tok = store.tokens?.access_token;
-  if (!tok) throw new Error('No firebase-tools OAuth token found at ' + p);
-  return tok;
+/// The access token of the Firebase CLI — refreshed when it is old.
+///
+/// The refresh lives in `tools/firebase_cli_token.mjs`, so every tool of
+/// the project uses the same one and the same store.
+async function firebaseToken() {
+  return cliAccessToken({
+    cliFallback: () => refreshWithFirebaseCli(PROJECT),
+  });
 }
 
 /**
@@ -48,7 +48,7 @@ function firebaseToken() {
  * happily read the PREVIOUS run's code and then verify the wrong one.
  */
 async function fetchLoggedCodes(identifier, since) {
-  const token = firebaseToken();
+  const token = await firebaseToken();
   const filter =
     'resource.type="cloud_function" ' +
     'AND resource.labels.function_name="sendOtp" ' +

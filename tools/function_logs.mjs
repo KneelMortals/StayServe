@@ -2,19 +2,13 @@
 //
 //   node tools/function_logs.mjs <functionName> [sinceIso]
 
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { accessToken } from './firebase_cli_token.mjs';
 
 const PROJ = 'myfirstapp-fa30f52b';
 const NAME = process.argv[2] || 'cleanOldNotifications';
 const SINCE = process.argv[3] || '2026-11-14T00:00:00Z';
 
-const raw = await readFile(
-  join(homedir(), '.config/configstore/firebase-tools.json'),
-  'utf8',
-);
-const token = JSON.parse(raw).tokens.access_token;
+const token = await accessToken();
 
 const filter = [
   'resource.type="cloud_function"',

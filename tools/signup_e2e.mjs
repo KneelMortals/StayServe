@@ -12,10 +12,7 @@
 //
 // This exercises the exact same sequence a real user goes through.
 
-import os from 'os';
-import fs from 'fs';
-import path from 'path';
-import { execFileSync } from 'child_process';
+import { accessToken as cliAccessToken, refreshWithFirebaseCli } from './firebase_cli_token.mjs';
 
 import { appCheckHeaders, assertAppCheckConfigured } from './app_check.mjs';
 
@@ -38,27 +35,18 @@ async function json(url, opts = {}) {
   }
 }
 
-function firebaseToken() {
-  // The firebase-tools access token expires after ~1h. Running any CLI
-  // command makes the CLI refresh it (and write it back to the store),
-  // so do that first and then read the fresh token.
-  try {
-    execFileSync('firebase', ['projects:list', '--project', PROJECT], {
-      stdio: 'ignore',
-      timeout: 120000,
-    });
-  } catch {
-    // The CLI may not be on PATH in every environment; try the token anyway.
-  }
-  const p = path.join(os.homedir(), '.config/configstore/firebase-tools.json');
-  const store = JSON.parse(fs.readFileSync(p, 'utf8'));
-  const tok = store.tokens?.access_token;
-  if (!tok) throw new Error('No firebase-tools OAuth token found at ' + p);
-  return tok;
+/// The access token of the Firebase CLI — refreshed when it is old.
+///
+/// The refresh lives in `tools/firebase_cli_token.mjs`, so every tool of
+/// the project uses the same one and the same store.
+async function firebaseToken() {
+  return cliAccessToken({
+    cliFallback: () => refreshWithFirebaseCli(PROJECT),
+  });
 }
 
 async function fetchLoggedCodes(since) {
-  const token = firebaseToken();
+  const token = await firebaseToken();
   const filter =
     'resource.type="cloud_function" ' +
     'AND resource.labels.function_name="sendOtp" ' +

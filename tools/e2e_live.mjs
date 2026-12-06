@@ -8,10 +8,10 @@
 //
 // Nothing of the real users is touched.
 
-import os from 'os';
-import fs from 'fs';
 import path from 'path';
 import { execFileSync } from 'node:child_process';
+
+import { accessToken as cliAccessToken, refreshWithFirebaseCli } from './firebase_cli_token.mjs';
 
 import { appCheckHeaders, assertAppCheckConfigured } from './app_check.mjs';
 import { prepareVerifiedPhoneIdentity } from './live_test_identity.mjs';
@@ -54,20 +54,14 @@ function section(title) {
 // Helpers
 // ---------------------------------------------------------------------------
 
-function firebaseToken() {
-  try {
-    execFileSync('firebase', ['projects:list', '--project', PROJ], {
-      stdio: 'ignore',
-      timeout: 120000,
-    });
-  } catch {
-    // The CLI may not be on PATH — try the stored token anyway.
-  }
-  const p = path.join(os.homedir(), '.config/configstore/firebase-tools.json');
-  const store = JSON.parse(fs.readFileSync(p, 'utf8'));
-  const tok = store.tokens?.access_token;
-  if (!tok) throw new Error('No firebase-tools OAuth token found');
-  return tok;
+/// The access token of the Firebase CLI — refreshed when it is old.
+///
+/// The refresh lives in `tools/firebase_cli_token.mjs`, so every tool of
+/// the project uses the same one and the same store.
+async function firebaseToken() {
+  return cliAccessToken({
+    cliFallback: () => refreshWithFirebaseCli(PROJ),
+  });
 }
 
 async function identity(pathname, body) {
@@ -87,7 +81,7 @@ async function adminIdentity(pathname, body) {
   const res = await fetch(`${AUTH}${pathname}`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${firebaseToken()}`,
+      Authorization: `Bearer ${await firebaseToken()}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
@@ -314,7 +308,7 @@ async function prepareLiveProfile(account, role) {
 
 async function main() {
   assertAppCheckConfigured();
-  oauth = firebaseToken();
+  oauth = await firebaseToken();
 
   const feePayer = await readFeePayer();
   section(`the platform fee is paid by the ${feePayer}`);

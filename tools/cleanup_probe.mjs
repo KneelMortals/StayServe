@@ -2,27 +2,12 @@
 // that they work (the right fields, the right indexes) before the daily
 // job ever runs them.
 
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { accessToken } from './firebase_cli_token.mjs';
 
 const PROJ = 'myfirstapp-fa30f52b';
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJ}/databases/(default)/documents`;
 
-async function cliAccessToken() {
-  const raw = await readFile(
-    join(homedir(), '.config/configstore/firebase-tools.json'),
-    'utf8',
-  );
-  const store = JSON.parse(raw);
-  return store.tokens?.access_token || null;
-}
-
-const token = await cliAccessToken();
-if (!token) {
-  console.log('No Firebase CLI token — run `firebase login` first.');
-  process.exit(2);
-}
+const token = await accessToken();
 
 /** Runs a structured query (the same shape the SDK sends). */
 async function query(structuredQuery) {

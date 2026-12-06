@@ -33,15 +33,19 @@
 // The account is then exactly as verified as a real one — and it is deleted
 // together with its proof afterwards.
 //
-// The access token of the Firebase CLI is only valid for an hour. When it has
-// expired the script refreshes it itself with the refresh token of the CLI
-// and writes the fresh one back into the store — otherwise a broken network
-// (no name resolution) would block the cleanup of the test account.
+// The access token of the Firebase CLI is only valid for an hour. When it
+// has expired the script refreshes it with `tools/firebase_cli_token.mjs` —
+// the helper every tool of the project uses — and writes the fresh one back
+// into the store; otherwise a broken network (no name resolution) would
+// block the cleanup of the test account.
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
 import { createHash } from 'crypto';
-import { execFileSync } from 'child_process';
+
+import {
+  accessToken as cliAccessToken,
+  refreshWithFirebaseCli,
+} from './firebase_cli_token.mjs';
 
 const PROJECT = 'myfirstapp-fa30f52b';
 const IDENTITY = 'https://identitytoolkit.googleapis.com/v1';
@@ -58,25 +62,6 @@ const TEST_PHONE_NUMBERS = [
   '+16505550104',
 ];
 const TEST_PHONE_CODE = '123456';
-
-// The OAuth client of the Firebase CLI — it is public and it is the same one
-// in every installation of the CLI.
-const CLIENT_ID =
-  '563584335869-fgrhgmd47bqnekij5i8b5pr03ho849e6.apps.googleusercontent.com';
-const CLIENT_SECRET = 'j9iVZfS8kkCEFUPaAeJV0sAi';
-
-const storePath = path.join(
-  os.homedir(),
-  '.config/configstore/firebase-tools.json',
-);
-
-function store() {
-  return JSON.parse(fs.readFileSync(storePath, 'utf8'));
-}
-
-function writeStore(value) {
-  fs.writeFileSync(storePath, JSON.stringify(value, null, 2));
-}
 
 async function json(url, options = {}) {
   const response = await fetch(url, options);
@@ -107,65 +92,13 @@ function relativePath(fullName) {
 }
 
 /// The access token of the Firebase CLI — refreshed when it is old.
+///
+/// The refresh lives in `tools/firebase_cli_token.mjs`, so every tool of
+/// the project uses the same one and the same store.
 async function accessToken() {
-  const current = store();
-  const tokens = current.tokens || {};
-  const expiresAt = Number(tokens.expires_at || 0);
-
-  if (tokens.access_token && expiresAt > Date.now() + 60_000) {
-    return tokens.access_token;
-  }
-
-  if (tokens.refresh_token) {
-    const body = new URLSearchParams({
-      client_id: CLIENT_ID,
-      client_secret: CLIENT_SECRET,
-      refresh_token: tokens.refresh_token,
-      grant_type: 'refresh_token',
-      scope: (current.loginScopes || [
-        'https://www.googleapis.com/auth/cloud-platform',
-      ]).join(' '),
-    });
-
-    const refreshed = await json(
-      'https://www.googleapis.com/oauth2/v3/token',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: body.toString(),
-      },
-    );
-
-    if (refreshed.status === 200 && refreshed.body.access_token) {
-      const next = {
-        ...tokens,
-        access_token: refreshed.body.access_token,
-        refresh_token: refreshed.body.refresh_token || tokens.refresh_token,
-        expires_at: Date.now() + Number(refreshed.body.expires_in || 3600) * 1000,
-        scope: refreshed.body.scope || tokens.scope,
-        token_type: refreshed.body.token_type || 'Bearer',
-      };
-      writeStore({ ...current, tokens: next });
-      return next.access_token;
-    }
-  }
-
-  // The last way out: the CLI refreshes the token itself.
-  try {
-    execFileSync('firebase', ['projects:list', '--project', PROJECT], {
-      stdio: 'ignore',
-      timeout: 120000,
-    });
-  } catch {
-    // The CLI may not be able to reach the network.
-  }
-  const token = store().tokens?.access_token;
-  if (!token) {
-    throw new Error(
-      'No Firebase access token — run "firebase login" on this machine.',
-    );
-  }
-  return token;
+  return cliAccessToken({
+    cliFallback: () => refreshWithFirebaseCli(PROJECT),
+  });
 }
 
 function apiKey() {

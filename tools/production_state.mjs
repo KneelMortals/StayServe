@@ -3,42 +3,34 @@
 // It uses the OAuth token of the Firebase CLI (it has the
 // `cloud-platform` scope), so it sees the whole database — the same view
 // the admin console has.
+//
+// The access token of the CLI expires after an hour. It is refreshed here,
+// and a request which the API refuses ends the script with an error: an
+// expired token used to look exactly like a **deleted** database, because
+// the script printed "0 documents" for every collection.
 
-import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { accessToken } from './firebase_cli_token.mjs';
 
 const PROJ = 'myfirstapp-fa30f52b';
 const BASE = `https://firestore.googleapis.com/v1/projects/${PROJ}/databases/(default)/documents`;
 
-async function cliToken() {
-  const raw = await readFile(
-    join(homedir(), '.config/configstore/firebase-tools.json'),
-    'utf8',
-  );
-  const store = JSON.parse(raw);
-  const tokens = store.tokens || {};
-  return tokens.refresh_token ? tokens : null;
-}
-
-const tokens = await cliToken();
-if (!tokens) {
-  console.log('No Firebase CLI token found — run `firebase login` first.');
-  process.exit(2);
-}
-
 // The CLI stores an OAuth access token — it has the `cloud-platform`
 // scope and therefore sees the whole database.
-const token = tokens.access_token;
-if (!token) {
-  console.log('No Firebase CLI access token found — run `firebase login` first.');
-  process.exit(2);
-}
+const token = await accessToken();
 
 async function list(path) {
   const r = await fetch(`${BASE}${path}?pageSize=300`, {
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
   });
+
+  if (!r.ok) {
+    const text = await r.text().catch(() => '');
+    throw new Error(
+      `The production database answered with ${r.status} ${r.statusText} ` +
+        `for ${path}: ${text.slice(0, 200)}`,
+    );
+  }
+
   const j = await r.json().catch(() => ({}));
   return j.documents || [];
 }

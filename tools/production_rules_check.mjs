@@ -17,11 +17,9 @@
 //
 //   node tools/production_rules_check.mjs
 
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import nodeFs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
+
+import { accessToken as cliAccessToken, refreshWithFirebaseCli } from './firebase_cli_token.mjs';
 
 import { appCheckHeaders, assertAppCheckConfigured } from './app_check.mjs';
 import { prepareVerifiedPhoneIdentity } from './live_test_identity.mjs';
@@ -165,36 +163,10 @@ function denied(r) {
 }
 
 /** The Firebase CLI OAuth token (server-side access). */
-function firebaseCliToken() {
-  try {
-    execFileSync('firebase', ['projects:list', '--project', PROJ], {
-      stdio: 'ignore',
-      timeout: 120000,
-    });
-  } catch {
-    // The CLI may not be installed or may not be logged in. The token file
-    // is still tried below.
-  }
-
-  const stores = [
-    path.join(os.homedir(), '.config', 'configstore', 'firebase-tools.json'),
-    path.join(os.homedir(), '.config', 'firebase', 'config.json'),
-  ];
-
-  for (const store of stores) {
-    if (!nodeFs.existsSync(store)) continue;
-    try {
-      const parsed = JSON.parse(nodeFs.readFileSync(store, 'utf8'));
-      const value = parsed?.tokens?.access_token;
-      if (value) return value;
-    } catch {
-      // Try the next known location.
-    }
-  }
-
-  throw new Error(
-    'No firebase-tools OAuth token found. Run `firebase login` and try again.',
-  );
+async function firebaseCliToken() {
+  return cliAccessToken({
+    cliFallback: () => refreshWithFirebaseCli(PROJ),
+  });
 }
 
 /**
@@ -349,7 +321,7 @@ async function main() {
   console.log('  (a fresh account has NO custom claims — no `admin` claim)');
 
   console.log('\n--- preparing a live owner profile (server-side channel) ---');
-  adminToken = firebaseCliToken();
+  adminToken = await firebaseCliToken();
   await prepareLiveOwner();
   // The phone challenge is completed with the real Firebase endpoint, the
   // server records the proof itself and publishes the signed claims. The
