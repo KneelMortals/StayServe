@@ -1018,20 +1018,18 @@ rm -f ./*.sha1
 mv app-arm64-v8a-release.apk StayServe-1.0.0-arm64-v8a.apk
 mv app-armeabi-v7a-release.apk StayServe-1.0.0-armeabi-v7a.apk
 mv app-x86_64-release.apk StayServe-1.0.0-x86_64.apk
-mv app-release.apk StayServe-1.0.0-universal.apk
 ```
 
 | File | Size | For |
 |---|---|---|
-| `StayServe-1.0.0-arm64-v8a.apk` | 26.9 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
-| `StayServe-1.0.0-universal.apk` | 70.4 MB | the fallback — runs on every phone (it carries all three processors) |
-| `StayServe-1.0.0-armeabi-v7a.apk` | 25.2 MB | old phones (before ~2017) |
-| `StayServe-1.0.0-x86_64.apk` | 28.4 MB | only the Android emulator on a computer with an Intel/AMD processor |
+| `StayServe-1.0.0-arm64-v8a.apk` | 27.3 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
+| `StayServe-1.0.0-armeabi-v7a.apk` | 25.6 MB | old phones (before ~2017) |
+| `StayServe-1.0.0-x86_64.apk` | 28.7 MB | only the Android emulator on a computer with an Intel/AMD processor |
 
-The **universal** file is bigger because it carries the native engine of every
-processor (arm64-v8a 20.8 MB + armeabi-v7a 19.3 MB + x86_64 22.2 MB). The app
-itself is not bigger — the phone runs only its own part, so the space it takes
-on the phone is the same.
+Every one of them is below the limit of **40 MB per device**. A **universal**
+APK (one file for every processor) would be about 70 MB — it carries the
+native engine of every processor. The app itself is not bigger: the phone
+runs only its own part, so the space it takes on the phone is the same.
 
 `build/app/outputs/bundle/release/app-release.aab` is **not** installed on a
 phone: it is the file for Google Play (the Play Console splits it into the
@@ -1122,7 +1120,7 @@ flutter build ios --release --no-codesign
 The job `ios` of the workflow `CI` runs it, and the test
 `test/ios_auth_configuration_test.dart` checks the Google callback scheme
 and the push entitlement before the build. The release build of the app is
-about **48 MB**.
+about **59 MB**.
 
 #### What is ready in the repository
 
@@ -1321,9 +1319,123 @@ set +a
 flutter build apk --release --split-per-abi
 ```
 
-The sizes of the build of 2026-12-05: 25.2 MB (armeabi-v7a), 26.9 MB
-(arm64-v8a), 28.4 MB (x86_64) — every one of them is below the limit of
-40 MB per device, and the AAB is 69.7 MB.
+The sizes of the build of 2026-12-06: 25.6 MB (armeabi-v7a), 27.3 MB
+(arm64-v8a), 28.7 MB (x86_64) — every one of them is below the limit of
+40 MB per device, and the AAB is 70.4 MB.
+
+### 6.5 The Firebase packages of the client
+
+The FlutterFire packages are pinned **as a set**, without a range:
+
+| Package | Version |
+|---|---|
+| `firebase_core` | 5.2.0 |
+| `firebase_auth` | 7.1.0 |
+| `cloud_firestore` | 7.2.0 |
+| `firebase_messaging` | 17.1.0 |
+| `firebase_app_check` | 0.5.2 |
+| `cloud_functions` | 7.1.0 |
+| `firebase_remote_config` | 7.1.0 |
+
+Three things depend on it:
+
+1. **Every Apple package of the set has to ask for the same Swift package of
+   the Firebase Apple SDK.** Xcode's resolver rejects an app whose packages
+   ask for different versions — that is what broke the iOS build before
+   (`cloud_functions` asked for `3.14.0` while `firebase_remote_config`
+   asked for `3.15.1`).
+2. **The Dart side and the native side of a package have to be generated
+   with the same Pigeon release.** Otherwise the two use different
+   method-channel names, the native side never receives a request and every
+   Firebase call dies with
+   `PlatformException(channel-error, Unable to establish connection on channel.)`
+   — the symptom was "Firebase failed to initialise" and the mysterious
+   "auth issue" of the login screen.
+3. **The releases of 2026-11-16 are the first ones which use AGP's
+   built-in Kotlin.** The earlier releases apply the Kotlin Gradle Plugin,
+   so the build printed
+
+   ```text
+   WARNING: Your app uses the following plugins that apply Kotlin Gradle Plugin (KGP): …
+   ```
+
+   and the build breaks as soon as Flutter removes the temporary support for
+   the legacy plugin.
+
+`test/flutterfire_release_train_test.dart` keeps all three of these true, so
+a downgrade cannot sneak in through `flutter pub upgrade` or a hand-written
+constraint.
+
+#### The Android build and the Kotlin Gradle Plugin
+
+Since AGP 9, AGP compiles the Kotlin sources of the app and of every Flutter
+plugin itself. The project therefore
+
+* does **not** declare `org.jetbrains.kotlin.android` in
+  `android/settings.gradle.kts`,
+* sets `android.builtInKotlin=true` and `android.newDsl=true` in
+  `android/gradle.properties`, and
+* uses the `kotlin { compilerOptions { jvmTarget = … } }` DSL instead of the
+  old `android.kotlinOptions { … }`.
+
+Both flags have to be set **explicitly**: the Flutter tool adds
+`android.builtInKotlin=false` and `android.newDsl=false` to
+`android/gradle.properties` by itself when the key is missing. With the flag
+off, Flutter applies KGP to **every** plugin sub-project, and AGP then prints
+
+```text
+w: Deprecated 'org.jetbrains.kotlin.android' plugin usage
+```
+
+for each of them. `android.newDsl=false` is the opt-out of the new AGP DSL
+and is deprecated as well — AGP 10 removes it.
+
+#### The Firebase Auth pin and the Bill of Materials
+
+The Android release of Firebase Auth **23.2.1** introduced an encrypted
+session persistence backed by the Android Keystore. On affected devices the
+key cannot be read after the app is closed, Firebase silently restores no
+user, and StayServe sends the user to the login screen on every cold start.
+The upstream regression is still open — the reports of the sign-out survive
+the fix of 24.0.1 — so the last stable pre-encryption artifact stays pinned:
+
+```kotlin
+configurations.configureEach {
+    resolutionStrategy.force("com.google.firebase:firebase-auth:23.1.0")
+}
+```
+
+The pin puts the Auth artifact behind the **Bill of Materials** of the
+FlutterFire train (35.2.0), which brings `firebase-common 23.0.0` and
+`firebase-components 20.0.0`. That skew is safe:
+
+* the registrar SPI of `firebase-components` is **unchanged** between 18.0.0
+  and 20.0.0 — the public API of the two releases is identical;
+* every member of `firebase-common` and `firebase-components` which
+  `firebase-auth 23.1.0` uses still exists in the newer releases; and
+* `firebase-common-ktx 21.0.0` — the only other artifact of the old line
+  which is still on the class path — does not use any of them.
+
+`android:allowBackup="false"` in the manifest keeps the device from
+restoring the unreadable keyset in the first place.
+
+The `firebase-components` artifact itself is **not** declared in
+`android/app/build.gradle.kts`: the Bill of Materials already provides a
+much newer one, and an older declaration would only be overridden by it.
+
+#### The two deprecated calls which stay on purpose
+
+* **App Check**: `activate()` takes the provider **classes** now
+  (`AndroidDebugProvider`, `AndroidPlayIntegrityProvider`,
+  `AppleDebugProvider`, `AppleAppAttestWithDeviceCheckFallbackProvider`) and
+  its parameters were renamed (`webProvider` → `providerWeb`,
+  `androidProvider` → `providerAndroid`, `appleProvider` → `providerApple`).
+* **The push token**: `FirebaseMessaging.getToken()` and `onTokenRefresh` are
+  deprecated in favour of the Firebase Installation ID. They stay on
+  purpose: the server sends the pushes to `users/{uid}.fcmToken` with
+  `messaging.send({token})`, and that field holds an FCM **registration
+  token**. Switching the client to the installation ID without switching the
+  server over would break every push message.
 
 ---
 
@@ -1518,6 +1630,39 @@ itself fails, the error names the way out:
 ```bash
 firebase login --reauth
 ```
+
+### 7.8 The Android build prints the KGP warning
+
+```text
+WARNING: Your app uses the following plugins that apply Kotlin Gradle Plugin (KGP): …
+```
+
+The warning names the Flutter plugins which apply the **Kotlin Gradle
+Plugin** in their own `android/build.gradle`. The plugin decides that, not
+StayServe — a newer release of the plugin is the only real fix.
+
+The FlutterFire packages of this project use **AGP's built-in Kotlin** since
+the releases of 2026-11-16 and do not apply the legacy plugin any more
+(see section 6.5). Two things are worth knowing when the warning comes
+back:
+
+* The plugin has to be upgraded — and the FlutterFire packages have to be
+  upgraded **together**, because the Apple packages of the set have to ask
+  for the same Swift package of the Firebase Apple SDK.
+* A plugin which applies the Kotlin Gradle Plugin itself cannot be removed
+  from the project as long as it is needed — but it has to be replaced by a
+  release which uses the built-in Kotlin, because Flutter removes the
+  temporary support for the legacy plugin.
+
+The build of this project is **quiet** about the Kotlin Gradle Plugin: the
+app and all twenty of its Android plugins use the built-in Kotlin of AGP, so
+neither the warning above nor
+
+```text
+w: Deprecated 'org.jetbrains.kotlin.android' plugin usage
+```
+
+is printed. `test/flutterfire_release_train_test.dart` checks that.
 
 ---
 

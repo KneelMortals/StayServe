@@ -196,7 +196,7 @@ class _FakeTransaction implements Transaction {
   @override
   Transaction update(
     DocumentReference<Object?> documentReference,
-    Map<String, dynamic> data,
+    Map<Object, Object?> data,
   ) {
     final id = documentReference.id;
     final path = documentReference.path;
@@ -205,7 +205,10 @@ class _FakeTransaction implements Transaction {
     firestore.writes.add(id);
     firestore.writeCollections.add(collectionPath);
     firestore.payloads.add(Map<String, dynamic>.from(data));
-    store[id] = <String, dynamic>{...?store[id], ...data};
+    store[id] = <String, dynamic>{
+      ...?store[id],
+      ...Map<String, dynamic>.from(data),
+    };
     return this;
   }
 

@@ -18,23 +18,33 @@ dependencies:
   go_router: ^14.2.0
 
   # Firebase
-  firebase_core: ^3.4.0
-  firebase_auth: ^5.1.0
-  cloud_firestore: ^5.2.0
-  firebase_messaging: ^15.0.0
-  # These releases are pinned together with Firebase Core 3.15.2 so every
-  # FlutterFire Apple package requests the same Swift package:
-  # `3.15.2-firebase-core-swift`. The previous cloud_functions 5.5.2 and
-  # firebase_remote_config 5.4.7 manifests requested 3.14.0 and 3.15.1
-  # respectively, which made Xcode's Swift package resolver reject the app.
   #
-  # Both releases apply the legacy Kotlin Android Gradle Plugin. Flutter
-  # 3.50 and AGP 9.3.1 still support that plugin and the Android release
-  # build is regression-tested in CI. They must be replaced together with
-  # newer FlutterFire releases once those releases support AGP's built-in
-  # Kotlin without changing the shared Swift package version again.
-  cloud_functions: 5.6.2
-  firebase_remote_config: 5.5.0
+  # The FlutterFire packages are pinned **as a set**, without a range:
+  #
+  #   * every Apple package of the set asks for the *same* Swift package of
+  #     the Firebase Apple SDK, and Xcode's Swift package resolver rejects
+  #     an app whose packages ask for different versions — that is what
+  #     broke the iOS build before (cloud_functions asked for 3.14.0 while
+  #     firebase_remote_config asked for 3.15.1);
+  #   * the Dart side and the native side of a package have to be generated
+  #     with the same Pigeon release, otherwise every Firebase call dies
+  #     with "PlatformException(channel-error, Unable to establish
+  #     connection on channel.)" — the symptom was "Firebase failed to
+  #     initialise" and the mysterious "auth issue" of the login screen.
+  #
+  # The releases of 2026-11-16 are the first ones which use **AGP's
+  # built-in Kotlin**: they do not apply the Kotlin Gradle Plugin any more,
+  # so the Android build does not print the warning of the Flutter build
+  # ("Your app uses the following plugins that apply Kotlin Gradle Plugin
+  # (KGP): …") any more, and the build keeps working when the temporary
+  # support of the Flutter tool for the legacy plugin disappears.
+  firebase_core: 5.2.0
+  firebase_auth: 7.1.0
+  cloud_firestore: 7.2.0
+  firebase_messaging: 17.1.0
+  firebase_app_check: 0.5.2
+  cloud_functions: 7.1.0
+  firebase_remote_config: 7.1.0
 
   # Serialization
   # NOTE: models are hand-written (no code generation) so that the project
@@ -72,7 +82,6 @@ dependencies:
   cupertino_icons: ^1.0.8
 
   material_ui: ^1.11.1
-  firebase_app_check: ^0.3.2+10
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -82,16 +91,18 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^5.0.0
   mockito: ^5.4.4
-  firebase_auth_mocks: ^0.14.2
+  firebase_auth_mocks: ^0.16.0
   flutter_native_splash: ^2.3.10
   flutter_launcher_icons: ^0.13.1
 
 # ---------------------------------------------------------------------------
-# The Firebase core packages are pinned to a matching pair on purpose.
+
+# The FlutterFire packages above are pinned **without a range** and they need
+# no `dependency_overrides` any more.
 #
-# `cloud_functions 5.5.2` (the newest release that does not apply the Kotlin
-# Gradle Plugin) asks for `firebase_core_platform_interface ^5.3.1`, which
-# drags in `firebase_core 3.15.0`. That pair is broken: the Java side of
+# The overrides were needed for the previous train: `cloud_functions 5.5.2`
+# asked for `firebase_core_platform_interface ^5.3.1`, which dragged in
+# `firebase_core 3.15.0`. That pair is broken: the Java side of
 # `firebase_core 3.15.0` was generated with a newer Pigeon release than the
 # Dart side of `firebase_core_platform_interface 5.4.2`, so the two use
 # *different method-channel names*
@@ -107,18 +118,10 @@ dev_dependencies:
 # which surfaced as "Firebase failed to initialise" and as the mysterious
 # "auth issue" on the login screen.
 #
-# `firebase_core 3.15.2` + `firebase_core_platform_interface 6.0.3` are the
-# matching pair (both generated with Pigeon 25.x). Overriding them here keeps
-# the KGP-free plugin versions *and* a working Firebase stack.
+# The train of 2026-11-16 ships a matching pair (the core and its platform
+# interface are generated with the same Pigeon release), so the overrides are
+# gone. `test/flutterfire_release_train_test.dart` keeps them gone.
 # ---------------------------------------------------------------------------
-dependency_overrides:
-  firebase_core: 3.15.2
-  firebase_core_platform_interface: 6.0.3
-  # `firebase_messaging 15.2.10` still calls the legacy `sendMessage` method,
-  # but that method was removed from newer platform-interface releases (4.11+).
-  # Those releases also target the Firebase Core 5.x API, while this project
-  # intentionally keeps the matching Firebase Core 3.x/6.x pair above.
-  firebase_messaging_platform_interface: 4.6.10
 
 flutter:
   uses-material-design: true

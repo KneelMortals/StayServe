@@ -76,7 +76,7 @@ class AppCheckService {
         }
 
         await FirebaseAppCheck.instance.activate(
-          webProvider: usesEnterpriseRecaptcha
+          providerWeb: usesEnterpriseRecaptcha
               ? ReCaptchaEnterpriseProvider(key)
               : ReCaptchaV3Provider(key),
         );
@@ -92,12 +92,12 @@ class AppCheckService {
         }
 
         await FirebaseAppCheck.instance.activate(
-          androidProvider: kDebugMode
-              ? AndroidProvider.debug
-              : AndroidProvider.playIntegrity,
-          appleProvider: kDebugMode
-              ? AppleProvider.debug
-              : AppleProvider.appAttestWithDeviceCheckFallback,
+          providerAndroid: kDebugMode
+              ? const AndroidDebugProvider()
+              : const AndroidPlayIntegrityProvider(),
+          providerApple: kDebugMode
+              ? const AppleDebugProvider()
+              : const AppleAppAttestWithDeviceCheckFallbackProvider(),
         );
       }
 

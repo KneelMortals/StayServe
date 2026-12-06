@@ -21,7 +21,10 @@ class _FakeFirebaseMessaging implements FirebaseMessaging {
 
 class _TokenFirebaseMessaging implements FirebaseMessaging {
   @override
-  Future<String?> getToken({String? vapidKey}) async => 'device-token';
+  Future<String?> getToken({
+    String? serviceWorkerScriptPath,
+    String? vapidKey,
+  }) async => 'device-token';
 
   @override
   Stream<String> get onTokenRefresh => const Stream<String>.empty();

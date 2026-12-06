@@ -26,8 +26,20 @@ class MessagingService {
 
   MessagingService({required this._messaging, required this._firestore});
 
+  /// The FCM registration token of this device.
+  ///
+  /// The plugin marks `getToken` as deprecated and offers the new
+  /// registration API (`register()` and `onRegistered`) instead. That new
+  /// API hands out the **Firebase Installation ID** (FID), but the server
+  /// sends the push messages to the **registration token**:
+  /// `users/{uid}.fcmToken` → `messaging.send({ token })`. Switching the
+  /// client over without switching the server over would break every push
+  /// message, so the deprecated API stays until both sides use the FID.
+  ///
+  /// The deprecated API still works in this release train.
   Future<String?> getToken() async {
     try {
+      // ignore: deprecated_member_use
       return await _messaging.getToken();
     } catch (e) {
       // On the web the plugin needs a service worker; without one it
@@ -74,6 +86,11 @@ class MessagingService {
   /// The token has to be written to the profile again after every
   /// rotation — otherwise the push messages keep going to the old token
   /// (or nowhere at all) and the user stops receiving them.
+  ///
+  /// The plugin offers `onRegistered` instead, but that stream carries the
+  /// Firebase Installation ID — see [getToken] for why the registration token
+  /// is still used here.
+  // ignore: deprecated_member_use
   Stream<String> get onTokenRefresh => _messaging.onTokenRefresh;
 
   Future<void> subscribeToTopic(String topic) async {
