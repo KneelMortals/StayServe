@@ -30,6 +30,11 @@ mkdir -p "$ROOT/build"
 : > "$REPORT"
 : > "$LOG"
 
+# The build output has to lie outside the synchronised area of the
+# Desktop — otherwise iCloud Drive marks the folder of the Flutter
+# framework and the signing of it fails. See tools/prepare_build_dir.sh.
+bash tools/prepare_build_dir.sh >> "$LOG" 2>&1 || true
+
 log() {
   echo "$*" | tee -a "$REPORT"
 }
@@ -106,6 +111,13 @@ xcrun simctl bootstatus "$UDID" -b >> "$LOG" 2>&1 || true
 # The location permission is granted up front: the native dialog of iOS
 # cannot be answered by the test and would block the walkthrough.
 xcrun simctl privacy "$UDID" grant location "$BUNDLE_ID" >> "$LOG" 2>&1 || true
+
+# The keychain of the simulator is emptied: the session of the previous run
+# lives in it and would survive the installation of the app. The app would
+# then restore a session which belongs to an account of the previous run —
+# the account was deleted at the end of that run, so the profile could not
+# be read and the walkthrough would never reach the login screen.
+xcrun simctl keychain "$UDID" reset >> "$LOG" 2>&1 || true
 
 # ---------------------------------------------------------------------------
 # 2. The disposable account

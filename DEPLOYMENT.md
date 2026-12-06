@@ -230,6 +230,14 @@ has succeeded.
 The complete rollout and rollback checklist is in
 [`docs/APP_CHECK_ROLLOUT.md`](docs/APP_CHECK_ROLLOUT.md).
 
+> **The iOS simulator has no attestation.** The simulator supports neither
+> App Attest nor DeviceCheck, so the log of the app shows
+> `AppCheck failed: … DeviceCheckProvider is not supported on current
+> platform and OS version`. That is a limitation of the simulator, not a
+> defect of the app: the activation is a best effort, the app carries on and
+> the requests are only refused when the enforcement is switched on in the
+> Firebase console.
+
 ---
 
 ## 4. What the OTP functions do
@@ -1155,13 +1163,22 @@ The script
 1. boots an iPhone simulator,
 2. grants the location permission (the native dialog of iOS cannot be
    answered by a test),
-3. creates a **disposable** account (`tools/disposable_account.mjs`),
-4. runs the walkthrough (`integration_test/app_walkthrough_test.dart`): the
+3. empties the keychain of the simulator — the session of the previous run
+   lives in it and would survive the installation of the app,
+4. creates a **disposable** account (`tools/disposable_account.mjs`),
+5. runs the walkthrough (`integration_test/app_walkthrough_test.dart`): the
    app starts, gets past the location gate, signs in, opens **Messages**,
    opens the profile and sends a message to **Help & Support**,
-5. writes the log of the app and the crash reports into
+6. writes the log of the app and the crash reports into
    `build/ios_simulator_report.txt`,
-6. deletes the disposable account again — the production data stays untouched.
+7. deletes the disposable account again — the production data stays untouched.
+
+Two things are different on iOS and are handled by the walkthrough itself:
+
+| What | Why |
+|---|---|
+| the keyboard is closed before the **Sign In** button is tapped | the keyboard of iOS is a part of the screen and covers the button — a tap would hit the keyboard and not the button |
+| the location is typed by hand | the simulator has no GPS fix, so the app falls back to the pincode of the test |
 
 The helper `tools/disposable_account.mjs` refreshes the access token of
 the Firebase CLI itself when it is old, so the cleanup also works when the
@@ -1172,6 +1189,51 @@ CLI cannot reach the network.
 > session. A script which runs inside a sandbox (a coding agent, a CI step
 > without a session) gets "Unable to load CoreSimulatorService" — the run
 > then has to happen in the Terminal of the user.
+
+#### The build output has to lie outside the synchronised Desktop
+
+The project lies in `~/Desktop`, and the Desktop is synchronised by iCloud
+Drive. The file provider of iCloud marks every **folder** it creates inside
+the synchronised area with the attribute `com.apple.FinderInfo`.
+
+The Flutter tool copies the Flutter framework into
+`build/ios/Debug-iphonesimulator/Flutter.framework` and signs it. A
+framework is a **bundle** — it has an Info.plist — and `codesign` refuses a
+bundle whose folder carries the Finder information:
+
+```
+resource fork, Finder information, or similar detritus not allowed
+```
+
+The tool removes the attributes of the **binary**, but not of the **folder**
+around it. The build therefore fails with the unhelpful message
+"Uncategorized (Xcode): Exited with status code 255" — the real reason is
+only visible in the log of the tool.
+
+Removing the attribute by hand does not help: the file provider adds it
+again within a few seconds. The durable way is to build outside the
+synchronised area, and the script `tools/prepare_build_dir.sh` does exactly
+that — it replaces the `build` folder with a **link** to
+
+```
+~/Library/Application Support/StayServe/build
+```
+
+Everything keeps working as before: `flutter build`, `flutter drive` and
+the scripts of the project all use the path `build`, and the link leads
+them to the real folder. Only the place of the output changes. The link is
+not part of the repository — the `build` folder is ignored by git anyway.
+
+Both runners call the script themselves, so it is enough to run one of
+them. To prepare the folder by hand:
+
+```bash
+bash tools/prepare_build_dir.sh           # prepare the folder
+bash tools/prepare_build_dir.sh --check   # only report the state
+```
+
+The place of the output can be chosen with the variable
+`STAYSERVE_BUILD_DIR`.
 
 ### 6.4 The Pixel 8 emulator
 
@@ -1364,6 +1426,44 @@ Two ways to change it:
    renamed to "StayServe". The API of the OAuth clients (`oauth2.googleapis.com`)
    is not switched on for this project, so the rename is a task of the owner
    in the console.
+
+### 7.6 The iOS build fails with "Exited with status code 255"
+
+The Xcode build of the app fails with
+
+```
+Uncategorized (Xcode): Exited with status code 255
+```
+
+and the real reason is only visible in the log of the tool:
+
+```
+resource fork, Finder information, or similar detritus not allowed
+```
+
+The cause is **iCloud Drive**, not the project. The project lies in
+`~/Desktop`, and the Desktop is synchronised. The file provider of iCloud
+marks every **folder** it creates inside the synchronised area with the
+attribute `com.apple.FinderInfo`. The Flutter framework is a **bundle** — it
+has an `Info.plist` — and `codesign` refuses a bundle whose folder carries
+the Finder information. The tool removes the attribute of the binary, but not
+of the folder around it.
+
+The fix is to build **outside** the synchronised area:
+
+```bash
+bash tools/prepare_build_dir.sh           # the build folder becomes a link
+bash tools/prepare_build_dir.sh --check   # only report the state
+```
+
+The script replaces the `build` folder with a link to
+`~/Library/Application Support/StayServe/build` (or to the folder of
+`STAYSERVE_BUILD_DIR`). Everything keeps working: `flutter build`,
+`flutter drive` and the scripts of the project all use the path `build`,
+and the link leads them to the real folder.
+
+Removing the attribute by hand (`xattr -cr build`) does not help — the file
+provider adds it again within a few seconds.
 
 ---
 

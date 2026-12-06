@@ -38,7 +38,10 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
-/build/
+# The build output — a folder, or a link to a folder outside the
+# synchronised area (see tools/prepare_build_dir.sh).
+/build
+/build*/
 /coverage/
 
 # Symbolication related

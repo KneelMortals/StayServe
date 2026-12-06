@@ -160,11 +160,30 @@ Future<void> _signIn(WidgetTester tester, String email, String password) async {
 
   await tester.enterText(_emailField, email);
   await tester.enterText(_passwordField, password);
+
+  // The keyboard of iOS is a part of the screen: it covers the lower part
+  // of the form — the "Sign In" button with it. A tap on the place of the
+  // button would hit the keyboard and not the button, and the sign-in would
+  // never happen. The keyboard is closed first and the button is scrolled
+  // into the view.
+  await _dismissKeyboard(tester);
+  await _scrollTo(tester, find.text('Sign In'));
   await tester.tap(find.text('Sign In'));
 
   // The form may complain about the values; the wait gives it the time to
   // answer.
   await _pumpFor(tester, const Duration(seconds: 10));
+}
+
+/// Closes the keyboard of the device.
+///
+/// The keyboard of iOS belongs to the screen and hides what is below it —
+/// the keyboard of Android is a separate window and does not.
+Future<void> _dismissKeyboard(WidgetTester tester) async {
+  final focus = FocusManager.instance.primaryFocus;
+  if (focus == null) return;
+  focus.unfocus();
+  await _pumpFor(tester, const Duration(seconds: 1));
 }
 
 /// Checks the area of the administrator.

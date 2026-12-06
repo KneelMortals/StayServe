@@ -36,6 +36,26 @@ bool authErrorMeansAccountIsGone(Object error) {
   return false;
 }
 
+/// Whether a failed read of the profile means that the **session** is dead.
+///
+/// The profile of the signed-in user is read on every start of the app. A
+/// read which the Firestore rules deny is not always a temporary problem:
+/// when the account was removed — by an administrator or by the account
+/// deletion of the app — the identity token on the device stays valid for
+/// up to an hour and every retry fails in the same way.
+///
+/// The app has to end such a session itself. Otherwise the user stares at
+/// the splash screen forever, with a "Try again" button which can never
+/// work.
+bool profileReadMeansSessionIsGone(Object error) {
+  if (authErrorMeansAccountIsGone(error)) return true;
+  if (error is FirebaseException) {
+    // The rules deny the read of the profile of an account which is gone.
+    return error.code == 'permission-denied';
+  }
+  return false;
+}
+
 /// Makes sure that Firebase keeps the signed-in user across app restarts.
 ///
 /// Native FlutterFire apps persist Auth state on the device by default and

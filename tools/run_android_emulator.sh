@@ -37,6 +37,11 @@ mkdir -p "$ROOT/build"
 : > "$REPORT"
 : > "$LOG"
 
+# The build output has to lie outside the synchronised area of the
+# Desktop — otherwise iCloud Drive marks the folder of the Flutter
+# framework and the signing of it fails. See tools/prepare_build_dir.sh.
+bash tools/prepare_build_dir.sh >> "$LOG" 2>&1 || true
+
 log() {
   echo "$*" | tee -a "$REPORT"
 }
@@ -202,6 +207,13 @@ fi
 # The installation is done here and not by the Flutter tool: the connection
 # of the emulator drops while a big APK is pushed, and the tool gives up
 # after the first attempt. The retries make the run survive it.
+#
+# The app of the **previous** run is removed first: the release app is
+# signed with the upload key and the app of the walkthrough with the debug
+# key, so the installation fails with "INSTALL_FAILED_UPDATE_INCOMPATIBLE"
+# when the release app is still on the device.
+"$ADB" -s "$SERIAL" uninstall "$PACKAGE" >> "$LOG" 2>&1 || true
+
 INSTALLED=0
 for attempt in 1 2 3 4 5; do
   if "$ADB" -s "$SERIAL" install -r -t "$TEST_APK" >> "$LOG" 2>&1; then

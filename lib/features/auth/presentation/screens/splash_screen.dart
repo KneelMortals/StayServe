@@ -234,8 +234,28 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         error: e,
       );
       if (!mounted) return;
+      if (profileReadMeansSessionIsGone(e)) {
+        await _endTheDeadSession(user.uid);
+        return;
+      }
       _showSessionRestoreFailure();
     }
+  }
+
+  /// Ends a session which cannot be restored any more.
+  ///
+  /// The account is gone — it was removed by an administrator or by the
+  /// account deletion of the app. The session cannot be restored, so the
+  /// app signs the user out and shows the login screen: a "Try again"
+  /// button would never work, and the user would be stuck on the splash
+  /// screen with no way into the app.
+  Future<void> _endTheDeadSession(String uid) async {
+    AppLogger.info(
+      'The session of $uid cannot be restored — the account is gone.',
+    );
+    await ref.read(authSessionRemovedProvider).call(uid);
+    if (!mounted) return;
+    _navigateToLogin();
   }
 
   void _showSessionRestoreFailure() {
@@ -674,7 +694,12 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
       // The account is still authenticated. A failed profile read is a
       // temporary failure, not a logout, so keep the session and let the
-      // user retry.
+      // user retry — unless the account itself is gone. Then the session
+      // can never be restored, and the app signs the user out.
+      if (profileReadMeansSessionIsGone(e)) {
+        await _endTheDeadSession(session.user.uid);
+        return;
+      }
       _showSessionRestoreFailure();
     }
   }
