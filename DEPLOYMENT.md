@@ -1206,9 +1206,9 @@ CLI cannot reach the network.
 
 > **The simulator needs the Xcode service.** `xcrun simctl` talks to
 > `CoreSimulatorService`, which is only reachable from a normal login
-> session. A script which runs inside a sandbox (a coding agent, a CI step
-> without a session) gets "Unable to load CoreSimulatorService" — the run
-> then has to happen in the Terminal of the user.
+> session. A script which runs inside a sandbox without one (a CI step, a
+> tool without a session) gets "Unable to load CoreSimulatorService" — the
+> run then has to happen in the Terminal of the user.
 
 #### The build output has to lie outside the synchronised Desktop
 
