@@ -1664,6 +1664,35 @@ w: Deprecated 'org.jetbrains.kotlin.android' plugin usage
 
 is printed. `test/flutterfire_release_train_test.dart` checks that.
 
+### 7.9 The CI prints a deprecation warning about Node.js 20
+
+```text
+! Node.js 20 is deprecated. The following actions target Node.js 20 but are
+being forced to run on Node.js 24: actions/checkout@…, actions/setup-java@…,
+actions/setup-node@…
+! setup-java v4 is deprecated and will no longer receive updates. Please
+migrate to actions/setup-java@v5.
+```
+
+The runners of GitHub Actions do not support the **Node.js 20** runtime any
+more — the actions which target it are forced to Node.js 24, and the
+releases of `actions/setup-java` v1 to v4 are deprecated outright.
+
+The workflow `.github/workflows/ci.yml` therefore uses the releases which
+run on Node.js 24:
+
+| Action | Release | Why |
+|---|---|---|
+| `actions/checkout` | v7 | Node.js 24 runtime; the v7 release also refuses to check out the code of a fork pull request for the triggers `pull_request_target` and `workflow_run` — the workflow of this project uses neither |
+| `actions/setup-node` | v7 | Node.js 24 runtime |
+| `actions/setup-java` | v6 | Node.js 24 runtime; the README of the action names v6 as the release to upgrade to |
+| `subosito/flutter-action` | v2 | the newest release |
+
+Every action is pinned to the **commit** of its release, not to the tag: a
+tag can be moved, a commit cannot. `test/ci_workflow_pins_test.dart` keeps
+both of these true — the pins are commits and no action of the workflow is
+older than the first release on Node.js 24.
+
 ---
 
 ## 8. Promoting a user to admin
