@@ -80,7 +80,41 @@ void main() {
 
       // A link is not a folder, so the pattern has to match both.
       expect(ignored, contains('/build\n'));
-      expect(ignored, contains('/build*/'));
+      // The pattern must **not** end in a slash: git sees a symlink as a
+      // file, so a pattern with a trailing slash would not match the link
+      // nor the conflict copy of it.
+      expect(
+        ignored,
+        isNot(contains('/build*/')),
+        reason: 'the pattern must not end in a slash, or a link slips through.',
+      );
+      expect(ignored, contains('/build*'));
+    });
+
+    test('git ignores the conflict copies of the synchronised area', () {
+      // The Desktop is synchronised, so the file provider creates conflict
+      // copies beside a file it cannot merge: a numbered copy of the
+      // generated plugin file and a symlink named `build 4`. The link is
+      // a **file** for git, so a pattern which ends in a slash would not
+      // match it — and `git add -A` would commit a whole build directory.
+      for (final copy in [
+        '.flutter-plugins-dependencies 2',
+        '.flutter-plugins-dependencies 7',
+        'build 4',
+      ]) {
+        final result = Process.runSync('git', [
+          'check-ignore',
+          '--no-index',
+          '--quiet',
+          copy,
+        ]);
+
+        expect(
+          result.exitCode,
+          0,
+          reason: '`$copy` has to be ignored by git.',
+        );
+      }
     });
 
     test('the guide explains the cause and the fix', () {
