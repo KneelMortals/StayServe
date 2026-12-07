@@ -35,13 +35,22 @@ migrate_working_dir/
 **/ios/Flutter/ephemeral/
 **/macos/Flutter/ephemeral/
 .dart_tool/
+# The generated plugin file and the conflict copies which the
+# synchronised area creates beside it (for example
+# ".flutter-plugins-dependencies 2").
 .flutter-plugins-dependencies
+.flutter-plugins-dependencies *
 .pub-cache/
 .pub/
 # The build output — a folder, or a link to a folder outside the
 # synchronised area (see tools/prepare_build_dir.sh).
+#
+# The pattern deliberately has **no** trailing slash: the conflict copy
+# of the link is a symlink, and a pattern which ends in a slash only
+# matches a directory — so `build 4` would slip through and a whole
+# build directory would be committed by `git add -A`.
 /build
-/build*/
+/build*
 /coverage/
 
 # Symbolication related
