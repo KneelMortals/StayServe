@@ -6,6 +6,29 @@ import '../../../../firebase/messaging/conversation_repository.dart';
 import '../../../../models/messaging_model.dart';
 import '../../../../models/user_model.dart';
 
+/// Whether the server accepts an administrator message for [user].
+///
+/// The same live-profile checks are made again by `sendAdminMessage`; this
+/// helper only keeps unavailable actions out of the menu.
+///
+/// It mirrors the server (`canReceiveAdminMessage` in
+/// `functions/src/adminMessaging.ts`):
+///
+///  * the account has to be a student or a room owner,
+///  * the registration has to be completed, and
+///  * the account has to be active.
+///
+/// The cached `phoneVerified` flag is deliberately **not** consulted. The
+/// server asks the live Firebase Auth record whether the account has a
+/// verified phone number or e-mail address, and that cache can be stale —
+/// an owner whose phone was verified after the profile was written could
+/// not be reached at all.
+bool canReceiveAdminMessage(UserModel user) {
+  return user.role != UserRole.admin &&
+      user.isActive &&
+      user.registrationCompleted;
+}
+
 /// Writes the first verified administrator message to a student or owner.
 ///
 /// The actual send is performed by `sendAdminMessage`, so the server owns
@@ -77,9 +100,7 @@ class _AdminMessageDialogState extends ConsumerState<AdminMessageDialog> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            readableAuthError(error),
-          ),
+          content: Text(readableAuthError(error)),
           backgroundColor: Theme.of(context).colorScheme.error,
         ),
       );

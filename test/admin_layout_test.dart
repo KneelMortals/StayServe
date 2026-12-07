@@ -19,12 +19,15 @@ import 'package:stayserve/features/admin/presentation/widgets/admin_scaffold.dar
 import 'package:stayserve/features/messaging/presentation/providers/messaging_providers.dart';
 import 'package:stayserve/features/notifications/presentation/providers/notification_providers.dart';
 import 'package:stayserve/firebase/admin/admin_repository.dart';
+import 'package:stayserve/firebase/messaging/conversation_repository.dart';
 import 'package:stayserve/models/interaction_model.dart';
 import 'package:stayserve/models/join_request_model.dart';
 import 'package:stayserve/models/launch_pincode_config.dart';
 import 'package:stayserve/models/payment_model.dart';
 import 'package:stayserve/models/room_model.dart';
 import 'package:stayserve/models/user_model.dart';
+
+import 'support/audit_fakes.dart';
 
 // ---------------------------------------------------------------------------
 // Test data.
@@ -125,6 +128,51 @@ final List<RoomModel> _rooms = [
   _room(),
   _room(roomId: 'room-2', ownerId: 'owner-2', title: 'Second listing'),
 ];
+
+/// The owner of the first listing.
+///
+/// The profile has the shape the production installation holds: a verified
+/// phone number in the unspaced E.164 format, a completed registration and
+/// an active account. The administrator has to be able to write to this
+/// person **from the listing**.
+final UserModel _ownerProfile = UserModel(
+  uid: 'owner-1',
+  name: 'Shaurya Pratap Rai',
+  email: 'shauryapratapraiom@gmail.com',
+  phone: '+917307917981',
+  role: UserRole.owner,
+  emailVerified: true,
+  phoneVerified: true,
+  registrationCompleted: true,
+  roleClaimed: true,
+  isActive: true,
+  createdAt: _now,
+  updatedAt: _now,
+);
+
+/// A student with the phone format the production installation uses.
+///
+/// The phone number is stored **without** any separator, so the
+/// administrator has to find it with the format they know.
+final UserModel _productionStudent = UserModel(
+  uid: 'student-production',
+  name: 'Himanshu',
+  email: 'himanshu@example.test',
+  phone: '+918601030701',
+  role: UserRole.student,
+  emailVerified: true,
+  phoneVerified: true,
+  registrationCompleted: true,
+  roleClaimed: true,
+  isActive: true,
+  createdAt: _now,
+  updatedAt: _now,
+);
+
+/// The repository which answers the administrator lookups.
+final FakeAdminRepository _adminRepository = FakeAdminRepository()
+  ..profiles['owner-1'] = _ownerProfile
+  ..profiles['student-1'] = _productionStudent;
 
 JoinRequestModel _request({
   String requestId = 'JRQ-1794513452376',
@@ -254,8 +302,13 @@ List<Override> _overrides({List<JoinRequestModel>? requests}) {
     adminRecentRequestsProvider.overrideWith(
       (ref) => Stream.value(_recentRequests),
     ),
+    adminRepositoryProvider.overrideWithValue(_adminRepository),
     adminUsersProvider.overrideWith((ref, filter) => Stream.value(_users)),
     adminRoomsProvider.overrideWith((ref, filter) => Stream.value(_rooms)),
+    // The listing carries the owner id but not the owner profile.
+    adminUserProvider.overrideWith(
+      (ref, uid) async => _adminRepository.profiles[uid],
+    ),
     adminJoinRequestsProvider.overrideWith(
       (ref, filter) => Stream.value(requests ?? _requests),
     ),
@@ -300,13 +353,17 @@ Future<Object?> _render(
   required Size size,
   List<JoinRequestModel>? requests,
   List<Override> additionalOverrides = const [],
+  List<RouteBase> extraRoutes = const [],
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
 
   final router = GoRouter(
     initialLocation: path,
-    routes: [GoRoute(path: path, builder: (context, state) => screen)],
+    routes: [
+      GoRoute(path: path, builder: (context, state) => screen),
+      ...extraRoutes,
+    ],
   );
   addTearDown(router.dispose);
 
@@ -549,6 +606,126 @@ void main() {
       await tester.pump();
 
       expect(find.text('No users match your search'), findsOneWidget);
+    });
+
+    test('finds a phone number in every spelling', () {
+      // The production installation stores the phone number **without**
+      // any separator. The administrator types the number the way they
+      // know it — with a leading zero, with dashes or with spaces.
+      final users = [_productionStudent];
+
+      for (final term in [
+        '8601030701',
+        '08601030701',
+        '860-103-0701',
+        '+91 86010 30701',
+        '918601030701',
+      ]) {
+        expect(filterAdminUsers(users, term).map((user) => user.uid), [
+          'student-production',
+        ], reason: '"$term" has to find the student');
+      }
+
+      // Another number must not match.
+      expect(filterAdminUsers(users, '08601030702'), isEmpty);
+    });
+
+    testWidgets('shows how many users were searched', (tester) async {
+      final error = await _render(
+        tester,
+        path: '/admin/users',
+        screen: const AdminUsersScreen(),
+        size: const Size(400, 800),
+      );
+      expect(error, isNull);
+
+      // Without a search the administrator sees how many profiles are
+      // loaded at all.
+      expect(find.text('5 users loaded'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const ValueKey('admin-user-search')),
+        'dhrampal99880',
+      );
+      await tester.pump();
+
+      expect(find.text('1 of 5 users matches'), findsOneWidget);
+
+      // Let the exact-identity lookup finish, so no timer is left over.
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('the admin room owner messaging', () {
+    testWidgets('shows the name of the owner of a listing', (tester) async {
+      final error = await _render(
+        tester,
+        path: '/admin/rooms',
+        screen: const AdminRoomsScreen(),
+        size: const Size(400, 800),
+      );
+      expect(error, isNull);
+
+      // The listing carries the owner id — the name is read from the
+      // profile.
+      expect(find.text('Owner: Shaurya Pratap Rai'), findsOneWidget);
+      // An unknown owner keeps the raw id.
+      expect(find.text('Owner: owner-2'), findsOneWidget);
+    });
+
+    testWidgets('writes to the owner of a listing', (tester) async {
+      final conversations = FakeConversationRepository();
+      final error = await _render(
+        tester,
+        path: '/admin/rooms',
+        screen: const AdminRoomsScreen(),
+        size: const Size(400, 800),
+        additionalOverrides: [
+          conversationRepositoryProvider.overrideWithValue(conversations),
+        ],
+        extraRoutes: [
+          GoRoute(
+            path: '/chat/:conversationId',
+            builder: (context, state) => const Text('Chat opened'),
+          ),
+        ],
+      );
+      expect(error, isNull);
+
+      // The action lives in the menu of the listing.
+      await tester.tap(find.byTooltip('Actions').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Message owner'), findsOneWidget);
+      await tester.tap(find.text('Message owner'));
+      await tester.pumpAndSettle();
+
+      // The dialog addresses the owner of the listing.
+      expect(find.text('Message Shaurya Pratap Rai'), findsOneWidget);
+      expect(
+        find.textContaining('Recipient: Shaurya Pratap Rai'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byType(TextField),
+        'Please contact the owner about the listing.',
+      );
+      await tester.tap(find.text('Send message'));
+      await tester.pumpAndSettle();
+
+      expect(conversations.adminSends, hasLength(1));
+      expect(conversations.adminSends.single['userId'], 'owner-1');
+      expect(
+        conversations.adminSends.single['content'],
+        'Please contact the owner about the listing.',
+      );
+
+      // The administrator lands in the support thread.
+      expect(find.text('Chat opened'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 

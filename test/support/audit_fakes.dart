@@ -321,6 +321,31 @@ class FakeConversationRepository extends ConversationRepository {
 
   @override
   Future<String> getOtherParticipant(String conversationId) async => 'owner-1';
+
+  /// The administrator messages which were sent through this repository.
+  final List<Map<String, String>> adminSends = [];
+
+  @override
+  Future<AdminMessageResult> sendAdminMessage({
+    required String userId,
+    required String content,
+    required String requestId,
+    String? conversationId,
+  }) async {
+    adminSends.add({
+      'userId': userId,
+      'content': content,
+      'requestId': requestId,
+      'conversationId': conversationId ?? '',
+    });
+    return AdminMessageResult(
+      conversationId: conversationId ?? 'ADMIN-CONVERSATION-1',
+      messageId: 'MESSAGE-1',
+      peerId: userId,
+      peerName: 'Test Owner',
+      peerRole: 'owner',
+    );
+  }
 }
 
 /// The repository of the notifications.
@@ -388,6 +413,25 @@ class FakeAdminRepository extends AdminRepository {
         functions: FakeFirebaseFunctions(),
         auth: MockFirebaseAuth(),
       );
+
+  /// The profiles which the fake knows.
+  final Map<String, UserModel> profiles = <String, UserModel>{};
+
+  @override
+  Future<UserModel?> getUser(String uid) async => profiles[uid];
+
+  @override
+  Future<List<UserModel>> findUsersByIdentity(String query) async {
+    final term = query.trim().toLowerCase();
+    if (term.isEmpty) return const [];
+    final digits = term.replaceAll(RegExp(r'\D'), '');
+    return profiles.values.where((user) {
+      if (user.uid.toLowerCase() == term) return true;
+      if (digits.isEmpty) return false;
+      final phone = (user.phone ?? '').replaceAll(RegExp(r'\D'), '');
+      return phone.isNotEmpty && phone.endsWith(digits);
+    }).toList();
+  }
 
   @override
   Future<void> toggleUserActive(String uid, bool isActive) async {}

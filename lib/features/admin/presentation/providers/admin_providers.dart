@@ -24,6 +24,17 @@ final adminRoomsProvider = StreamProvider.autoDispose
           .watchAllRooms(statusFilter: statusFilter);
     });
 
+/// One profile, read by its user id.
+///
+/// A listing does not carry the name of its owner — only the owner id. The
+/// admin room list needs the name, and the administrator has to be able to
+/// write to the owner, so the profile is read on its own.
+final adminUserProvider = FutureProvider.autoDispose.family<UserModel?, String>(
+  (ref, uid) {
+    return ref.watch(adminRepositoryProvider).getUser(uid);
+  },
+);
+
 final adminJoinRequestsProvider = StreamProvider.autoDispose
     .family<List<JoinRequestModel>, JoinRequestStatus?>((ref, statusFilter) {
       return ref

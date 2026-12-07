@@ -3,8 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/index.dart';
+import '../../../../firebase/admin/admin_repository.dart';
 import '../../../../models/room_model.dart';
+import '../../../../models/user_model.dart';
 import '../providers/admin_providers.dart';
+import '../widgets/admin_message_dialog.dart';
 import '../widgets/admin_scaffold.dart';
 
 class AdminRoomsScreen extends ConsumerStatefulWidget {
@@ -127,6 +130,8 @@ class _AdminRoomsScreenState extends ConsumerState<AdminRoomsScreen> {
                     },
                     onDelete: () =>
                         _confirmDeleteRoom(context, ref, visible[index]),
+                    onMessageOwner: (owner) =>
+                        _messageOwner(context, visible[index], owner),
                     // The card itself opens the listing — the card used to
                     // carry an `InkWell` without an `onTap`, so it looked
                     // touchable but did nothing at all.
@@ -187,6 +192,65 @@ class _AdminRoomsScreenState extends ConsumerState<AdminRoomsScreen> {
     setState(() => _searchTerm = term ?? '');
   }
 
+  /// Writes a verified administrator message to the owner of a listing.
+  ///
+  /// The listing carries the owner id but not the owner profile, so the
+  /// profile is read first. The message itself is sent by the server
+  /// (`sendAdminMessage`), which owns the conversation and the verified
+  /// administrator marker.
+  Future<void> _messageOwner(
+    BuildContext context,
+    RoomModel room,
+    UserModel? knownOwner,
+  ) async {
+    final ownerId = room.ownerId.trim();
+    if (ownerId.isEmpty) {
+      context.showWarningSnackBar('This listing has no owner to message.');
+      return;
+    }
+
+    // The card already reads the profile of the owner — it is reused when
+    // it is there, so the dialog opens without another wait.
+    UserModel? owner = knownOwner;
+    if (owner == null) {
+      try {
+        owner = await ref.read(adminRepositoryProvider).getUser(ownerId);
+      } catch (error) {
+        if (!context.mounted) return;
+        context.showErrorIfAny(readableAuthError(error));
+        return;
+      }
+    }
+
+    if (owner == null) {
+      if (!context.mounted) return;
+      context.showWarningSnackBar(
+        'The profile of the owner of "${room.title}" could not be found.',
+      );
+      return;
+    }
+
+    if (!canReceiveAdminMessage(owner)) {
+      if (!context.mounted) return;
+      context.showWarningSnackBar(
+        '${owner.name} cannot receive administrator messages. The account has '
+        'to be active, fully registered and a student or a room owner.',
+      );
+      return;
+    }
+
+    if (!context.mounted) return;
+    final result = await AdminMessageDialog.show(context, owner);
+    if (result == null || !context.mounted) return;
+
+    await context.push(
+      Uri(
+        path: '/chat/${result.conversationId}',
+        queryParameters: {'peer': result.peerId, 'support': '1'},
+      ).toString(),
+    );
+  }
+
   Future<void> _showStatusFilter(BuildContext context) async {
     final selected = await RadioFilterSheet.show<RoomStatus>(
       context,
@@ -240,16 +304,32 @@ class _AdminRoomCard extends ConsumerWidget {
   final VoidCallback onDelete;
   final VoidCallback onOpenRoom;
 
+  /// Writes to the owner of the listing.
+  ///
+  /// The profile of the owner is handed over when the card has it, so the
+  /// dialog opens without another read.
+  final ValueChanged<UserModel?> onMessageOwner;
+
   const _AdminRoomCard({
     required this.room,
     required this.onUpdateStatus,
     required this.onDelete,
     required this.onOpenRoom,
+    required this.onMessageOwner,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+
+    // The listing carries the owner id but not the owner name. The
+    // profile is read on its own, so the administrator sees **who** the
+    // listing belongs to and can write to that person.
+    final ownerAsync = ref.watch(adminUserProvider(room.ownerId));
+    final ownerName = ownerAsync.valueOrNull?.name.trim() ?? '';
+    final ownerLabel = ownerName.isEmpty
+        ? 'Owner: ${room.ownerId}'
+        : 'Owner: $ownerName';
 
     Color statusColor;
     switch (room.status) {
@@ -313,11 +393,16 @@ class _AdminRoomCard extends ConsumerWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    Text(
-                      'Owner: ${room.ownerId}',
-                      style: theme.textTheme.bodySmall,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Tooltip(
+                      message: ownerName.isEmpty
+                          ? room.ownerId
+                          : '$ownerName (${room.ownerId})',
+                      child: Text(
+                        ownerLabel,
+                        style: theme.textTheme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     // The rent and the status are in a `Wrap` and not in a
@@ -367,6 +452,9 @@ class _AdminRoomCard extends ConsumerWidget {
                 tooltip: 'Actions',
                 onSelected: (value) {
                   switch (value) {
+                    case 'messageOwner':
+                      onMessageOwner(ownerAsync.valueOrNull);
+                      break;
                     case 'status':
                       _showStatusDialog(context);
                       break;
@@ -376,6 +464,15 @@ class _AdminRoomCard extends ConsumerWidget {
                   }
                 },
                 itemBuilder: (context) => [
+                  // The administrator has to be able to write to the owner
+                  // of a listing **from the listing itself**. The action is
+                  // always offered — a missing menu entry looks exactly
+                  // like a missing feature.
+                  if (room.ownerId.trim().isNotEmpty)
+                    const PopupMenuItem(
+                      value: 'messageOwner',
+                      child: Text('Message owner'),
+                    ),
                   const PopupMenuItem(
                     value: 'status',
                     child: Text('Change Status'),

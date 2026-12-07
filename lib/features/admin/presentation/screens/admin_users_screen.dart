@@ -1,12 +1,59 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/index.dart';
+import '../../../../firebase/admin/admin_repository.dart';
 import '../../../../models/user_model.dart';
 import '../providers/admin_providers.dart';
 import '../widgets/admin_message_dialog.dart';
 import '../widgets/admin_scaffold.dart';
+
+/// The searchable text of one user.
+///
+/// Everything an administrator can reasonably type is part of it: the
+/// name, the e-mail address, the phone number, the user id and the role.
+String _adminUserSearchText(UserModel user) {
+  return [
+    user.name,
+    user.email,
+    user.phone ?? '',
+    user.uid,
+    user.role.displayName,
+  ].join(' ').toLowerCase();
+}
+
+/// The last ten digits of a phone number.
+///
+/// A phone number is written in many ways — `+91 86010 30701`,
+/// `08601030701` and `860-103-0701` all address the same person. The
+/// last ten digits identify the number in every spelling.
+String _nationalPhoneDigits(String value) {
+  final digits = value.replaceAll(RegExp(r'\D'), '');
+  if (digits.length <= 10) return digits;
+  return digits.substring(digits.length - 10);
+}
+
+/// Whether one search term addresses the phone number of [user].
+///
+/// The term is compared with the national part of the stored number, so
+/// the country code, a leading zero and any separator may differ.
+bool _phoneTermMatches(UserModel user, String term) {
+  final stored = _nationalPhoneDigits(user.phone ?? '');
+  if (stored.isEmpty) return false;
+
+  final termDigits = term.replaceAll(RegExp(r'\D'), '');
+  if (termDigits.length < 6) return false;
+
+  final wanted = _nationalPhoneDigits(termDigits);
+  if (wanted.length < 6) return false;
+  if (wanted == stored) return true;
+
+  // A prefix of at least six digits is enough to identify a number.
+  return wanted.length <= stored.length && stored.startsWith(wanted);
+}
 
 /// Filters the administrator's user list by the entered search text.
 ///
@@ -14,6 +61,10 @@ import '../widgets/admin_scaffold.dart';
 /// profile fields. This makes queries such as `owner rahul` useful while
 /// still allowing a single name, e-mail address, phone number or uid to be
 /// searched directly.
+///
+/// A phone number is matched in every spelling — the digits of the term
+/// are compared with the national part of the stored number, so
+/// `08601030701` finds `+918601030701`.
 List<UserModel> filterAdminUsers(Iterable<UserModel> users, String query) {
   final terms = query
       .trim()
@@ -25,14 +76,11 @@ List<UserModel> filterAdminUsers(Iterable<UserModel> users, String query) {
 
   return users
       .where((user) {
-        final searchableText = [
-          user.name,
-          user.email,
-          user.phone ?? '',
-          user.uid,
-          user.role.displayName,
-        ].join(' ').toLowerCase();
-        return terms.every(searchableText.contains);
+        final searchableText = _adminUserSearchText(user);
+        return terms.every(
+          (term) =>
+              searchableText.contains(term) || _phoneTermMatches(user, term),
+        );
       })
       .toList(growable: false);
 }
@@ -53,14 +101,108 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
   /// The search is applied to the loaded users in memory. Firestore cannot
   /// perform a case-insensitive substring search over a profile name,
   /// e-mail address, phone number or uid, so doing it on the server would
-  /// make only exact uid lookups possible.
+  /// make only exact lookups possible. The exact lookup is still made as a
+  /// **fallback** — see [findUsersByIdentity].
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
+  /// The profiles which the server found for the current search.
+  ///
+  /// The in-app search covers every loaded profile. The server is asked
+  /// for an **exact** id or phone number as well, so a profile which is
+  /// not part of the loaded list is found too.
+  List<UserModel> _serverMatches = const [];
+
+  /// Whether the exact-identity lookup is still running.
+  bool _isSearchingServer = false;
+
+  /// The debounce of the exact-identity lookup.
+  Timer? _searchDebounce;
+
+  /// The token of the running lookup.
+  ///
+  /// A slower lookup must not overwrite the result of a newer one.
+  int _searchToken = 0;
+
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  /// Applies the new search text and starts the exact-identity lookup.
+  void _onSearchChanged(String value) {
+    if (!mounted) return;
+    setState(() {
+      _searchQuery = value;
+      _serverMatches = const [];
+      _isSearchingServer = false;
+    });
+
+    _searchDebounce?.cancel();
+    _searchToken++;
+
+    final term = value.trim();
+    // A very short term cannot be an exact id or a phone number, and the
+    // lookup would only waste a read.
+    if (term.length < 6) return;
+
+    _searchDebounce = Timer(
+      const Duration(milliseconds: 400),
+      () => _runExactIdentitySearch(term),
+    );
+  }
+
+  /// Asks the server for the profile with this exact id or phone number.
+  Future<void> _runExactIdentitySearch(String term) async {
+    final token = _searchToken;
+    if (!mounted) return;
+    setState(() => _isSearchingServer = true);
+
+    List<UserModel> matches = const [];
+    try {
+      matches = await ref
+          .read(adminRepositoryProvider)
+          .findUsersByIdentity(term);
+    } catch (_) {
+      // The exact lookup is a **fallback**. When it fails, the in-app
+      // search still works — the administrator must not see an error
+      // because of it.
+      matches = const [];
+    }
+
+    if (!mounted || token != _searchToken) return;
+    setState(() {
+      _serverMatches = matches;
+      _isSearchingServer = false;
+    });
+  }
+
+  /// The local matches and the exact matches, without duplicates.
+  static List<UserModel> _mergeUsers(
+    List<UserModel> local,
+    List<UserModel> exact,
+  ) {
+    if (exact.isEmpty) return local;
+    final merged = <UserModel>[...local];
+    for (final user in exact) {
+      if (merged.any((known) => known.uid == user.uid)) continue;
+      merged.add(user);
+    }
+    return merged;
+  }
+
+  /// The line which tells the administrator how much was searched.
+  String _resultCountLabel(int loaded, int visible, int exactOnly) {
+    final loadedLabel = '$loaded user${loaded == 1 ? '' : 's'} loaded';
+    if (_searchQuery.trim().isEmpty) return loadedLabel;
+
+    final verb = visible == 1 ? 'matches' : 'match';
+    final matchLabel =
+        '$visible of $loaded user${loaded == 1 ? '' : 's'} $verb';
+    if (exactOnly == 0) return matchLabel;
+    return '$matchLabel — $exactOnly found by exact id or phone number';
   }
 
   @override
@@ -103,78 +245,129 @@ class _AdminUsersScreenState extends ConsumerState<AdminUsersScreen> {
                         onPressed: () {
                           _searchController.clear();
                           if (!mounted) return;
-                          setState(() => _searchQuery = '');
+                          _onSearchChanged('');
                         },
                       ),
                 border: const OutlineInputBorder(),
               ),
-              onChanged: (value) {
-                if (!mounted) return;
-                setState(() => _searchQuery = value);
-              },
+              onChanged: _onSearchChanged,
             ),
           ),
           Expanded(
             child: usersAsync.when(
               data: (users) {
-                final visibleUsers = filterAdminUsers(users, _searchQuery);
-                if (visibleUsers.isEmpty) {
-                  return Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      child: Text(
-                        users.isEmpty
-                            ? 'No users found'
-                            : 'No users match your search',
-                        textAlign: TextAlign.center,
+                final localMatches = filterAdminUsers(users, _searchQuery);
+                final visibleUsers = _mergeUsers(localMatches, _serverMatches);
+                final exactOnly = visibleUsers.length - localMatches.length;
+                return Column(
+                  children: [
+                    // The counter tells the administrator **how much** was
+                    // searched. Without it an empty result looks exactly
+                    // like an empty installation.
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.md,
+                        AppSpacing.sm,
+                        AppSpacing.md,
+                        0,
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _resultCountLabel(
+                                users.length,
+                                visibleUsers.length,
+                                exactOnly,
+                              ),
+                              key: const ValueKey('admin-user-search-count'),
+                              style: Theme.of(context).textTheme.bodySmall,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          if (_isSearchingServer)
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                        ],
                       ),
                     ),
-                  );
-                }
-                return RefreshIndicator(
-                  onRefresh: () async {
-                    // The indicator has to wait for the **new** data —
-                    // `invalidate` returns nothing, so the spinner
-                    // disappeared while the list was still loading.
-                    final _ = await ref.refresh(
-                      adminUsersProvider(_roleFilter).future,
-                    );
-                  },
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    itemCount: visibleUsers.length,
-                    itemBuilder: (context, index) {
-                      final user = visibleUsers[index];
-                      return _UserCard(
-                        user: user,
-                        onToggleActive: (isActive) async {
-                          if (isActive) {
-                            final error = await ref
-                                .read(adminControllerProvider.notifier)
-                                .unbanUser(user.uid);
-                            if (!context.mounted) return;
-                            context.showErrorIfAny(error);
-                          } else {
-                            _showBanDialog(context, ref, user);
-                          }
-                        },
-                        onMessage: () => _messageUser(context, user),
-                        onChangeRole: (newRole) async {
-                          final error = await ref
-                              .read(adminControllerProvider.notifier)
-                              .updateUserRole(user.uid, newRole);
-                          if (!context.mounted) return;
-                          context.showErrorIfAny(error);
-                        },
-                        onScheduleDeletion: () =>
-                            _confirmScheduleDeletion(context, ref, user),
-                        onCancelDeletion: () =>
-                            _confirmCancelDeletion(context, ref, user),
-                        onDeleteNow: () =>
-                            _confirmDeleteUser(context, ref, user),
-                      );
-                    },
-                  ),
+                    Expanded(
+                      child: visibleUsers.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(AppSpacing.md),
+                                child: Text(
+                                  users.isEmpty
+                                      ? 'No users found'
+                                      : 'No users match your search',
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )
+                          : RefreshIndicator(
+                              onRefresh: () async {
+                                // The indicator has to wait for the **new** data —
+                                // `invalidate` returns nothing, so the spinner
+                                // disappeared while the list was still loading.
+                                final _ = await ref.refresh(
+                                  adminUsersProvider(_roleFilter).future,
+                                );
+                              },
+                              child: ListView.builder(
+                                padding: const EdgeInsets.all(AppSpacing.md),
+                                itemCount: visibleUsers.length,
+                                itemBuilder: (context, index) {
+                                  final user = visibleUsers[index];
+                                  return _UserCard(
+                                    user: user,
+                                    onToggleActive: (isActive) async {
+                                      if (isActive) {
+                                        final error = await ref
+                                            .read(
+                                              adminControllerProvider.notifier,
+                                            )
+                                            .unbanUser(user.uid);
+                                        if (!context.mounted) return;
+                                        context.showErrorIfAny(error);
+                                      } else {
+                                        _showBanDialog(context, ref, user);
+                                      }
+                                    },
+                                    onMessage: () =>
+                                        _messageUser(context, user),
+                                    onChangeRole: (newRole) async {
+                                      final error = await ref
+                                          .read(
+                                            adminControllerProvider.notifier,
+                                          )
+                                          .updateUserRole(user.uid, newRole);
+                                      if (!context.mounted) return;
+                                      context.showErrorIfAny(error);
+                                    },
+                                    onScheduleDeletion: () =>
+                                        _confirmScheduleDeletion(
+                                          context,
+                                          ref,
+                                          user,
+                                        ),
+                                    onCancelDeletion: () =>
+                                        _confirmCancelDeletion(
+                                          context,
+                                          ref,
+                                          user,
+                                        ),
+                                    onDeleteNow: () =>
+                                        _confirmDeleteUser(context, ref, user),
+                                  );
+                                },
+                              ),
+                            ),
+                    ),
+                  ],
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),
@@ -486,17 +679,6 @@ class _GracePeriodPicker {
   static const List<int> options = [1, 7, 14, 30];
 }
 
-/// Whether the server will accept an administrator message for [user].
-///
-/// The same live-profile checks are made again by `sendAdminMessage`; this
-/// helper only keeps unavailable actions out of the menu.
-bool _canReceiveAdminMessage(UserModel user) {
-  return user.role != UserRole.admin &&
-      user.isActive &&
-      user.registrationCompleted &&
-      user.phoneVerified;
-}
-
 class _UserCard extends ConsumerWidget {
   final UserModel user;
   final ValueChanged<bool> onToggleActive;
@@ -598,7 +780,7 @@ class _UserCard extends ConsumerWidget {
                     }
                   },
                   itemBuilder: (context) => [
-                    if (_canReceiveAdminMessage(user))
+                    if (canReceiveAdminMessage(user))
                       const PopupMenuItem(
                         value: 'message',
                         child: Text('Message user'),

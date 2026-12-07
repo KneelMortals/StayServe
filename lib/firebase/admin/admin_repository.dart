@@ -245,12 +245,80 @@ class AdminRepository {
     );
   }
 
+  /// Reads one profile by its user id.
+  ///
+  /// The document id is the canonical user id. A legacy profile which does
+  /// not repeat it in its payload is still found, because the id is
+  /// restored before the model is parsed.
   Future<UserModel?> getUser(String uid) async {
-    final doc = await _firestore.collection('users').doc(uid).get();
-    if (doc.exists) {
-      return UserModel.fromJson(doc.data()!);
+    final key = uid.trim();
+    if (key.isEmpty) return null;
+    final doc = await _firestore.collection('users').doc(key).get();
+    if (!doc.exists) return null;
+    return adminUserFromDocument(doc.id, doc.data() ?? const {});
+  }
+
+  /// Finds the profiles whose **exact** id or phone number matches
+  /// [query].
+  ///
+  /// The administrator search runs in the app, because Firestore cannot
+  /// match a case-insensitive substring over a name, an e-mail address, a
+  /// phone number or a uid. This is the fallback for the two cases the
+  /// in-app search cannot cover:
+  ///
+  ///  * the profile is not part of the loaded list (a very large
+  ///    installation), and
+  ///  * the phone number is written in another format than the stored one.
+  Future<List<UserModel>> findUsersByIdentity(String query) async {
+    final term = query.trim();
+    if (term.isEmpty) return const [];
+
+    // The user id **is** the document id — an exact lookup is a single read.
+    final byId = await getUser(term);
+    final results = <UserModel>[];
+    if (byId != null) results.add(byId);
+
+    final candidates = _phoneCandidates(term);
+    if (candidates.isNotEmpty) {
+      final snapshot = await _firestore
+          .collection('users')
+          .where('phone', whereIn: candidates)
+          .get();
+      for (final doc in snapshot.docs) {
+        final user = adminUserFromDocument(doc.id, doc.data());
+        if (user == null) continue;
+        if (results.any((known) => known.uid == user.uid)) continue;
+        results.add(user);
+      }
     }
-    return null;
+    return results;
+  }
+
+  /// Every spelling of [term] which may be the stored phone number.
+  ///
+  /// A phone number is written in many ways and the stored one is not
+  /// always the same: `+918601030701`, `08601030701` and `8601030701`
+  /// can all be the same number. Every plausible spelling is queried, so
+  /// the fallback finds the profile whatever the format is.
+  static List<String> _phoneCandidates(String term) {
+    final digits = term.replaceAll(RegExp(r'\D'), '');
+    if (digits.length < 10) return const [];
+
+    final national = digits.length > 10
+        ? digits.substring(digits.length - 10)
+        : digits;
+    final candidates = <String>{
+      term,
+      digits,
+      '+$digits',
+      '+$national',
+      '0$national',
+      national,
+      '+91$national',
+    };
+    return candidates
+        .where((value) => value.isNotEmpty)
+        .toList(growable: false);
   }
 
   Future<void> toggleUserActive(String uid, bool isActive) async {
