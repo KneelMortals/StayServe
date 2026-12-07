@@ -984,6 +984,12 @@ source ~/.config/stayserve/release-signing.env
 set +a
 
 flutter clean
+
+# `flutter clean` removes the **link** of the build folder, so the link has
+# to be created again. Without it the next iOS build fails with the
+# unhelpful message "Exited with status code 255" — see section 7.6.
+bash tools/prepare_build_dir.sh
+
 flutter build appbundle --release
 flutter build apk --release --split-per-abi
 ```
@@ -1596,6 +1602,18 @@ and the link leads them to the real folder.
 
 Removing the attribute by hand (`xattr -cr build`) does not help — the file
 provider adds it again within a few seconds.
+
+**`flutter clean` removes the link.** It deletes the link itself and leaves
+the folder it points to alone, so the next build writes into a real
+`build` folder inside the synchronised Desktop — and the iOS build fails
+again with the same message. Run the script **after** every
+`flutter clean`:
+
+```bash
+flutter clean
+bash tools/prepare_build_dir.sh
+flutter build ios --release --no-codesign
+```
 
 ---
 
