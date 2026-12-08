@@ -64,7 +64,11 @@ dependencies:
   # Utils
   intl: ^0.20.3
   url_launcher: ^6.2.6
-  permission_handler: ^11.3.1
+  # NOTE: `permission_handler` was removed on 2026-12-07 — the app never
+  # used it (the permissions of the app are asked for by `geolocator`), and
+  # its native part (`permission_handler_apple`) produced 10 deprecation
+  # warnings in every Xcode build which cannot be fixed in the plugin,
+  # because the plugin is already on its newest release.
   uuid: ^4.4.0
   package_info_plus: ^10.2.2
   geolocator: ^14.1.2

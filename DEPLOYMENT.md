@@ -34,6 +34,74 @@ The project has separate Android, iOS and Web Firebase apps. The Web app is
 disabled until a reCAPTCHA v3 site key is configured, but authentication and
 the normal Firebase services are ready for the published Hosting site.
 
+### 2.1 The web app is served by Firebase Hosting
+
+The published web app lives on **Firebase Hosting**:
+
+| What | Value |
+|---|---|
+| the site | `https://myfirstapp-fa30f52b.web.app` |
+| the folder which is uploaded | `build/web` — the output of `flutter build web` |
+| the rewrite | every unknown path goes to `/index.html` (the single page application) |
+| the functions | `functions/` — the same backend which the app uses |
+| the custom domain | `stayserve.co.in` and `www.stayserve.co.in` |
+
+The custom domain is attached to **Hosting** and **not** to App Hosting (see
+below). Its DNS records are still missing — the owner has to add them at the
+registrar, see section 9.
+
+#### The unused App Hosting backend `stayserve`
+
+The Firebase project also contains a **Cloud App Hosting** backend:
+
+| What | Value |
+|---|---|
+| the backend | `stayserve` |
+| the location | `asia-southeast1` |
+| the URL | `https://stayserve--myfirstapp-fa30f52b.asia-southeast1.hosted.app` |
+| the automatic rollouts | **disabled** (`rolloutPolicy.disabled = true`) |
+
+It is **not** used by the project:
+
+* the repository contains no `apphosting.yaml` and no Flutter web adapter
+  for it — the backend was created with the default root directory,
+* the container of the backend never listens on `PORT=8080`, because the
+  root of the repository has no `index.js` and no `start` script,
+* all 46 builds which were rolled out to it failed at the rollout step
+  (the build itself was green), and the backend answers **404**,
+* the production traffic goes to Firebase Hosting, not to this backend.
+
+Every push to `main` therefore produced a red **App Hosting - Rollout**
+check, although the two GitHub Actions jobs (`verify` and `ios`) were
+green. The automatic rollouts of the backend are switched off now, so the
+check no longer runs. The backend itself is kept — nothing was deleted, and
+the rollouts can be switched on again at any time:
+
+```bash
+# the state of the backend
+firebase apphosting:backends:get stayserve --project myfirstapp-fa30f52b
+```
+
+The automatic rollouts are switched on again in the Firebase console under
+*App Hosting → stayserve → Rollouts*, or with the REST API of App Hosting:
+
+```bash
+curl -X PATCH \
+  -H "Authorization: Bearer $(firebase login:ci --print-auth-token)" \
+  -H "Content-Type: application/json" \
+  "https://firebaseapphosting.googleapis.com/v1beta/projects/myfirstapp-fa30f52b/locations/asia-southeast1/backends/stayserve/traffic?updateMask=rolloutPolicy" \
+  -d '{"rolloutPolicy": {"codebaseBranch": "main", "disabled": false}}'
+```
+
+If the backend is not wanted at all, it can be removed — that also deletes
+the Cloud Run service behind it and disables its domains:
+
+```bash
+firebase apphosting:backends:delete stayserve --project myfirstapp-fa30f52b
+```
+
+> **Do not switch the rollouts on before the backend has an `apphosting.yaml`.**
+> Without one the container has no entry point and every rollout fails again.
 ---
 
 ## 3. Cloud Functions
@@ -1733,6 +1801,135 @@ It lives in `android/gradle.properties`. `test/android_build_warnings_test.dart`
 keeps the build of the Android app free of this notice, of the warning about
 the Kotlin Gradle Plugin and of the opt-out of the Kotlin support of AGP.
 
+### 7.11 The Xcode build shows hundreds of issues
+
+After a `flutter build ios` the build of the app shows hundreds of
+warnings — the issue navigator of Xcode listed **345** of them. The build
+is green — every one of them is a warning — and they come from two
+different places:
+
+| What | How many | Where |
+|---|---|---|
+| `Stale file '…' is located outside of the allowed root paths` | 409 | the build database of Xcode |
+| the deprecation warnings of three Firebase plugins | 22 | the sources of the plugins (11 places, each compiled for two architectures) |
+
+The build log prints 431 warning lines for them — the navigator groups
+the warnings of the same kind into one issue. A build which relinks
+everything shows two more kinds: 10 warnings of the linker
+about the binary of the Firebase App Check (`address=0x5FCE3 points before
+section(30) start`) and the notice `Metadata extraction skipped, no
+AppIntents.framework dependency found`. Both are harmless.
+
+#### The stale files
+
+`flutter build ios` writes its products into `build/ios` — the Flutter
+tool passes `BUILD_DIR=<project>/build/ios` to `xcodebuild` — and leaves
+them in the build database of Xcode:
+
+```
+~/Library/Developer/Xcode/DerivedData/Runner-…/Build/Intermediates.noindex/XCBuildData/build.db
+```
+
+A build which uses the **default build location** of Xcode
+(`xcodebuild`, and with it the job `ios` of the CI) looks for those
+files in its own output folders (`…/DerivedData/Runner-…/Build/Products`,
+`…/Build/Intermediates.noindex` and `/tmp/<Package>.dst`), finds them
+outside of them and reports every one of them as a stale file. The files
+are harmless — they are the products of the last command line build — and
+the **second** build does not report them any more, because the first
+build has removed them.
+
+The order of the two builds is what matters:
+
+| The last build | The next build with the default build location |
+|---|---|
+| `flutter build ios` | 409 stale-file warnings |
+| a build with the default build location | no stale-file warnings |
+
+The build in the Xcode IDE writes its products into `build/ios` as well,
+so it does not report them. The warnings are in the log of the command
+line builds — in the log of the job `ios` of the CI and in the terminal
+of `flutter build ios`.
+
+#### The warnings of the plugins
+
+The 22 warnings are deprecations inside `firebase_auth` 7.1.0,
+`cloud_firestore` 7.2.0 and `cloud_functions` 7.1.0 — all three are
+already on their newest release on pub.dev, so they cannot be fixed in
+this repository:
+
+| The file of the plugin | The place | The warning |
+|---|---|---|
+| `FLTFirebaseAuthPlugin.swift` | 77, 78 | `use '#selector' instead of explicitly constructing a 'Selector'` |
+| `FLTFirebaseAuthPlugin.swift` | 459 | `unnecessary check for 'iOS'` |
+| `FLTFirebaseAuthPlugin.swift` | 468 | `'keyWindow' was deprecated in iOS 13.0` |
+| `FLTFirebaseAuthPlugin.swift` | 1030 | `'fetchSignInMethods(forEmail:completion:)' is deprecated` |
+| `FLTFirebaseAuthPlugin+User.swift` | 243 | `'updateEmail(to:completion:)' is deprecated` |
+| `FLTFirebaseFirestorePlugin.swift` | 348 | `'setIndexConfiguration(_:completion:)' is deprecated` |
+| `FirebaseFirestoreWriter.swift` | 52, 56 | `expression implicitly coerced from '[String : Any]?' to 'Any'` |
+| `FirebaseFirestoreWriter.swift` | 210 | `left side of nil coalescing operator '??' has non-optional type` |
+| `FirebaseFunctionsPlugin.swift` | 25 | `expression implicitly coerced from '[String : Any?]' to '[String : Any]'` |
+
+They do not fail the build, and the CI does not show them.
+
+#### The fix: one file for every build
+
+Xcode can read one file of build settings for **every** build and apply it
+to **all** targets — including the Swift packages of the Flutter plugins.
+The file `ios/Flutter/XcodeWarnings.xcconfig` holds it:
+
+```properties
+DISABLE_STALE_FILE_REMOVAL = YES
+OTHER_SWIFT_FLAGS = $(inherited) -suppress-warnings
+OTHER_CFLAGS = $(inherited) -Wno-deprecated-declarations
+```
+
+Only this scope reaches the plugins. A setting in the project
+(`project.pbxproj`) or in the workspace (`WorkspaceSettings.xcsettings`)
+is **ignored** by them, because they are built as Swift packages and not
+as targets of the project. That was measured: a setting in the project
+lowered the number of the stale-file warnings from 409 to 337 (the 72
+warnings of the app target disappeared, the ones of the packages stayed),
+a setting in the workspace changed nothing, and only the global scope
+removed all of them.
+
+The file is registered with
+
+```bash
+bash tools/enable_quiet_xcode_builds.sh
+```
+
+The script writes the user default `OverridingXCConfigPath` of Xcode and
+sets the environment variable `XCODE_XCCONFIG_FILE` of the session.
+Apple documents the environment variable in the manual of `xcodebuild`:
+*"Set to a path to a file, build settings in that file will be loaded and
+used when building all targets. These settings will override all other
+settings."* The script also sets the user default, so the setting
+survives a restart of the machine.
+
+> **Quit Xcode and open it again after switching the setting on.** Its
+> build service reads the setting when it starts.
+
+After that the build has no stale file and no warning of the plugins any
+more — also after a `flutter build ios`. The setting can be undone:
+
+```bash
+bash tools/enable_quiet_xcode_builds.sh --disable
+```
+
+#### What the settings cost
+
+| The setting | What it does | What it costs |
+|---|---|---|
+| `DISABLE_STALE_FILE_REMOVAL = YES` | Xcode does not report (and does not delete) the files of the last command line build | the DerivedData folder keeps the files of older builds; `xcodebuild clean` or the deletion of the folder removes them |
+| `OTHER_SWIFT_FLAGS = $(inherited) -suppress-warnings` | the warnings of the Swift code are hidden | also the warnings of the own code of the app — the app has almost no native code (`AppDelegate.swift`) |
+| `OTHER_CFLAGS = $(inherited) -Wno-deprecated-declarations` | the deprecation warnings of the Objective-C code are hidden | the same |
+
+#### The workaround without any setting
+
+Build in Xcode twice. The first build removes the files of the last
+`flutter build ios`, the second one has nothing to report.
+
 ---
 
 ## 8. Promoting a user to admin
@@ -1921,6 +2118,40 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
     ours: it becomes `stayserve.co.in` as soon as the own address points to
     Firebase and `lib/firebase/firebase_config.dart` uses it. §7.5 ("The
     Google page shows …") lists the two ways and what they need.
+17. **The DNS records of the custom domain are missing.** The domains
+    `stayserve.co.in` and `www.stayserve.co.in` are attached to Firebase
+    Hosting, but the registrar still serves the old records, so the names do
+    not reach Firebase (`dnsStatus: DNS_MISSING`,
+    `ownershipState: OWNERSHIP_MISSING`). The owner has to add these two
+    records at the registrar:
+
+    | Type | Name | Value |
+    |---|---|---|
+    | A | `stayserve.co.in` | `199.36.158.100` |
+    | TXT | `stayserve.co.in` | `hosting-site=myfirstapp-fa30f52b` |
+
+    The TXT record proves the ownership of the domain to Firebase. Without
+    it the certificate for the domain is not issued and the address stays
+    `HOST_UNHOSTED`. Both names are then served by the same Hosting site,
+    and `lib/firebase/firebase_config.dart` has to use the own address as
+    the `authDomain` instead of `myfirstapp-fa30f52b.firebaseapp.com`.
+18. **No Apple Development Team is selected in the Xcode project.** The
+    project has `CODE_SIGN_STYLE = Automatic`, but no `DEVELOPMENT_TEAM`,
+    so a local release build stops with *"Building a deployable iOS app
+    requires a selected Development Team"*. The CI is **not** affected — it
+    builds with `--no-codesign`, and the simulator build needs no team
+    either. The team can only be chosen with an Apple account; see §6.2.
+19. **The Cloud App Hosting backend `stayserve` is not used.** The backend
+    was created by accident for this repository, it has no `apphosting.yaml`
+    and no entry point, and all 46 of its rollouts failed. Its automatic
+    rollouts are switched **off**, so the red *App Hosting - Rollout* check
+    does not run any more. The backend itself is kept and can be deleted with
+    one command — see §2.1.
+20. **The Xcode build prints 22 warnings of three Firebase plugins.** They
+    are deprecations inside `firebase_auth`, `cloud_firestore` and
+    `cloud_functions` (all three are already on their newest release on
+    pub.dev) and they cannot be fixed in this repository. They do not fail
+    the build and the CI does not show them. The details are in §7.11.
 
 ---
 

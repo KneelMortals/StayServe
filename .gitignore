@@ -53,6 +53,12 @@ migrate_working_dir/
 /build*
 /coverage/
 
+# A stray folder named `~` in the root of the project. It is created by a
+# script which expands a home directory into a relative path, so the
+# CoreSimulator scaffolding ends up inside the repository. It holds no
+# file at all — only empty folders — and must not be committed.
+/~
+
 # Symbolication related
 app.*.symbols
 

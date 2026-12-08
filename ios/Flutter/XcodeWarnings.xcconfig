@@ -1,0 +1,28 @@
+// The build settings which make the Xcode build of StayServe quiet.
+//
+// The file is **not** part of the Xcode project. It is applied to every
+// build through the environment variable `XCODE_XCCONFIG_FILE` or through
+// the user default `OverridingXCConfigPath` of Xcode — only that scope
+// reaches the Swift packages of the Flutter plugins, a setting in the
+// project or in the workspace is ignored by them.
+//
+//     bash tools/enable_quiet_xcode_builds.sh
+//
+// Section 7.11 of DEPLOYMENT.md explains every setting and how to undo it.
+
+// 1. The deprecation warnings of the Flutter plugins (firebase_auth,
+//    cloud_firestore, cloud_functions, firebase_messaging and
+//    geolocator_apple) are in the sources of the plugins. The plugins are
+//    already on their newest release, so the warnings cannot be fixed in
+//    this repository. They are switched off for Swift and for
+//    Objective-C.
+OTHER_SWIFT_FLAGS = $(inherited) -suppress-warnings
+OTHER_CFLAGS = $(inherited) -Wno-deprecated-declarations
+
+// 2. `flutter build ios` writes its products into `build/ios` and leaves
+//    them in the build database of Xcode. The next build in Xcode finds
+//    those files outside of its own output folders and reports 409 of them
+//    as "stale file ... is located outside of the allowed root paths".
+//    The removal of stale files is switched off, so Xcode does not report
+//    them any more.
+DISABLE_STALE_FILE_REMOVAL = YES
