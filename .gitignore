@@ -70,6 +70,13 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# The local cache of the Firebase CLI. `.firebase/hosting.<site>.cache`
+# holds the path, the time and the hash of every file which was uploaded to
+# Hosting. The CLI rewrites it on every deploy, so it makes the working tree
+# dirty without any change to the project itself — it belongs to the machine
+# and not into the repository.
+/.firebase/
+
 # Cloud Functions environment files
 #
 # `functions/.env` holds the live Brevo API key, the OTP sender address and
