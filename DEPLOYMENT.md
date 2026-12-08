@@ -50,53 +50,53 @@ The custom domain is attached to **Hosting** and **not** to App Hosting (see
 below). Its DNS records are still missing — the owner has to add them at the
 registrar, see section 9.
 
-#### The unused App Hosting backend `stayserve`
+#### The two unused App Hosting backends
 
-The Firebase project also contains a **Cloud App Hosting** backend:
+The Firebase project contains **two Cloud App Hosting backends**:
 
-| What | Value |
-|---|---|
-| the backend | `stayserve` |
-| the location | `asia-southeast1` |
-| the URL | `https://stayserve--myfirstapp-fa30f52b.asia-southeast1.hosted.app` |
-| the automatic rollouts | **disabled** (`rolloutPolicy.disabled = true`) |
+| The backend | The location | The URL | The automatic rollouts |
+|---|---|---|---|
+| `stayserve` | `asia-southeast1` | `https://stayserve--myfirstapp-fa30f52b.asia-southeast1.hosted.app` | **disabled** (`rolloutPolicy.disabled = true`) |
+| `myfirstapp-us` | `us-central1` | `https://myfirstapp-us--myfirstapp-fa30f52b.us-central1.hosted.app` | **disabled** (`rolloutPolicy.disabled = true`) |
 
-It is **not** used by the project:
+Neither of them is used by the project:
 
 * the repository contains no `apphosting.yaml` and no Flutter web adapter
-  for it — the backend was created with the default root directory,
-* the container of the backend never listens on `PORT=8080`, because the
+  for them — the backends were created with the default root directory,
+* the container of a backend never listens on `PORT=8080`, because the
   root of the repository has no `index.js` and no `start` script,
-* all 46 builds which were rolled out to it failed at the rollout step
-  (the build itself was green), and the backend answers **404**,
-* the production traffic goes to Firebase Hosting, not to this backend.
+* every build which was rolled out to them failed at the rollout step
+  (the build itself was green), and the backends answer **404**,
+* the production traffic goes to Firebase Hosting, not to one of them.
 
 Every push to `main` therefore produced a red **App Hosting - Rollout**
-check, although the two GitHub Actions jobs (`verify` and `ios`) were
-green. The automatic rollouts of the backend are switched off now, so the
-check no longer runs. The backend itself is kept — nothing was deleted, and
-the rollouts can be switched on again at any time:
+check for each of the two backends, although the two GitHub Actions jobs
+(`verify` and `ios`) were green. The automatic rollouts of both backends
+are switched off now, so the checks do not run any more. The backends
+themselves are kept — nothing was deleted, and the rollouts can be
+switched on again at any time:
 
 ```bash
-# the state of the backend
-firebase apphosting:backends:get stayserve --project myfirstapp-fa30f52b
+# the state of the backends
+firebase apphosting:backends:list --project myfirstapp-fa30f52b
 ```
 
 The automatic rollouts are switched on again in the Firebase console under
-*App Hosting → stayserve → Rollouts*, or with the REST API of App Hosting:
+*App Hosting → <backend> → Rollouts*, or with the REST API of App Hosting:
 
 ```bash
 curl -X PATCH \
   -H "Authorization: Bearer $(firebase login:ci --print-auth-token)" \
   -H "Content-Type: application/json" \
-  "https://firebaseapphosting.googleapis.com/v1beta/projects/myfirstapp-fa30f52b/locations/asia-southeast1/backends/stayserve/traffic?updateMask=rolloutPolicy" \
+  "https://firebaseapphosting.googleapis.com/v1beta/projects/myfirstapp-fa30f52b/locations/us-central1/backends/myfirstapp-us/traffic?updateMask=rolloutPolicy" \
   -d '{"rolloutPolicy": {"codebaseBranch": "main", "disabled": false}}'
 ```
 
-If the backend is not wanted at all, it can be removed — that also deletes
+If a backend is not wanted at all, it can be removed — that also deletes
 the Cloud Run service behind it and disables its domains:
 
 ```bash
+firebase apphosting:backends:delete myfirstapp-us --project myfirstapp-fa30f52b
 firebase apphosting:backends:delete stayserve --project myfirstapp-fa30f52b
 ```
 
@@ -2141,12 +2141,14 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
     requires a selected Development Team"*. The CI is **not** affected — it
     builds with `--no-codesign`, and the simulator build needs no team
     either. The team can only be chosen with an Apple account; see §6.2.
-19. **The Cloud App Hosting backend `stayserve` is not used.** The backend
-    was created by accident for this repository, it has no `apphosting.yaml`
-    and no entry point, and all 46 of its rollouts failed. Its automatic
-    rollouts are switched **off**, so the red *App Hosting - Rollout* check
-    does not run any more. The backend itself is kept and can be deleted with
-    one command — see §2.1.
+19. **The two Cloud App Hosting backends are not used.** The backends
+    `stayserve` (asia-southeast1) and `myfirstapp-us` (us-central1) were
+    created by accident for this repository, they have no
+    `apphosting.yaml` and no entry point, and every rollout to them
+    failed. Their automatic rollouts are switched **off**, so the red
+    *App Hosting - Rollout* checks do not run any more. The backends
+    themselves are kept and can be deleted with one command each — see
+    §2.1.
 20. **The Xcode build prints 22 warnings of three Firebase plugins.** They
     are deprecations inside `firebase_auth`, `cloud_firestore` and
     `cloud_functions` (all three are already on their newest release on
