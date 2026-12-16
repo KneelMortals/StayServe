@@ -596,7 +596,7 @@ class _MessageBubble extends StatelessWidget {
           vertical: AppSpacing.sm,
         ),
         constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.75,
+          maxWidth: MediaQuery.sizeOf(context).width * 0.75,
         ),
         decoration: BoxDecoration(
           color: isMine

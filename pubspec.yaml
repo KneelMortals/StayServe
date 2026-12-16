@@ -11,8 +11,10 @@ dependencies:
     sdk: flutter
 
   # State Management
+  # NOTE: `riverpod_annotation` was removed on 2026-12-17 — the
+  # project uses the plain providers of `flutter_riverpod`, not the code
+  # generation of the annotations, and it builds without `build_runner`.
   flutter_riverpod: ^2.5.1
-  riverpod_annotation: ^2.3.5
 
   # Routing
   go_router: ^14.2.0
@@ -94,7 +96,9 @@ dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  mockito: ^5.4.4
+  # NOTE: `mockito` was removed on 2026-12-17 — no test generates a
+  # mock any more; the tests use `firebase_auth_mocks` and the
+  # hand-written fakes of `test/support/audit_fakes.dart`.
   firebase_auth_mocks: ^0.16.0
   flutter_native_splash: ^2.3.10
   flutter_launcher_icons: ^0.13.1

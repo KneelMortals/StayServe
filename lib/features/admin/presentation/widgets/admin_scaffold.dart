@@ -412,7 +412,7 @@ class AdminScaffold extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final width = MediaQuery.of(context).size.width;
+    final width = MediaQuery.sizeOf(context).width;
     final isWide = width >= railBreakpoint;
 
     // The location is read from the router, so the drawer always highlights

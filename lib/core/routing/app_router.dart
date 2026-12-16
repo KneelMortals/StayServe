@@ -858,7 +858,7 @@ class AdminShell extends ConsumerWidget {
     // (see `AdminScaffold`) — a vertical rail with nine destinations squeezed
     // the content into a third of the width and made the whole admin area
     // look broken. From a tablet on, the rail takes over.
-    final isWide = MediaQuery.of(context).size.width >= 900;
+    final isWide = MediaQuery.sizeOf(context).width >= 900;
 
     final content = isWide
         ? Row(

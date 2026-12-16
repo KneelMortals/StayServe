@@ -1,4 +1,3 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -34,8 +33,11 @@ class PlatformSettings {
 
 final platformSettingsProvider = FutureProvider<PlatformSettings>((ref) async {
   try {
-    final snapshot =
-        await ref.watch(firestoreProvider).collection('settings').doc('platform').get();
+    final snapshot = await ref
+        .watch(firestoreProvider)
+        .collection('settings')
+        .doc('platform')
+        .get();
     if (!snapshot.exists) return PlatformSettings.fallback;
     return PlatformSettings.fromJson(snapshot.data() ?? const {});
   } catch (e) {
@@ -44,16 +46,3 @@ final platformSettingsProvider = FutureProvider<PlatformSettings>((ref) async {
     return PlatformSettings.fallback;
   }
 });
-
-/// Reads the platform settings straight from Firestore.
-///
-/// Used by the repositories, which cannot depend on a provider.
-Future<PlatformSettings> loadPlatformSettings(FirebaseFirestore firestore) async {
-  try {
-    final snapshot = await firestore.collection('settings').doc('platform').get();
-    if (!snapshot.exists) return PlatformSettings.fallback;
-    return PlatformSettings.fromJson(snapshot.data() ?? const {});
-  } catch (e) {
-    return PlatformSettings.fallback;
-  }
-}
