@@ -8,6 +8,22 @@ import '../../../../firebase/payments/payment_repository.dart';
 import '../../../../models/join_request_model.dart';
 import '../../../../services/payment_service.dart';
 
+/// The instruction below the UPI buttons.
+///
+/// The amount is formatted with [AppFormatters.formatCurrencyWithDecimals],
+/// which **already** carries the rupee sign. Writing a second one in front
+/// of it showed the user "Pay ₹₹500.00".
+String buildPaymentInstruction({
+  required double amount,
+  required String payeeVpa,
+  required bool canOpenUpiApp,
+}) {
+  final where = canOpenUpiApp ? 'in your own UPI app' : 'from your bank app';
+  return 'Pay ${AppFormatters.formatCurrencyWithDecimals(amount)} to '
+      '$payeeVpa $where, '
+      'then enter the transaction reference below.';
+}
+
 /// Shows the platform-fee sheet.
 ///
 /// Returns `true` when a payment was submitted for verification. Submission
@@ -457,10 +473,11 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                'Pay ₹${AppFormatters.formatCurrencyWithDecimals(intent.amount)} to '
-                '${intent.payeeVpa} '
-                '${canOpenUpiApp ? 'in your own UPI app' : 'from your bank app'}, '
-                'then enter the transaction reference below.',
+                buildPaymentInstruction(
+                  amount: intent.amount,
+                  payeeVpa: intent.payeeVpa,
+                  canOpenUpiApp: canOpenUpiApp,
+                ),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
