@@ -158,17 +158,18 @@ class _NotificationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    final (icon, iconColor) = switch (notification.type) {
-      NotificationType.newMessage => (Icons.message, Colors.blue),
-      NotificationType.joinRequest => (Icons.person_add, Colors.orange),
-      NotificationType.joinConfirmed => (Icons.check_circle, Colors.green),
-      NotificationType.invoiceCreated => (Icons.receipt, Colors.purple),
-      NotificationType.invoicePaid => (Icons.paid, Colors.teal),
-      NotificationType.adminReview => (Icons.admin_panel_settings, Colors.red),
-      NotificationType.account => (Icons.person_off, Colors.grey),
-      NotificationType.review => (Icons.star_outline, Colors.amber),
-      NotificationType.general => (Icons.info, Colors.blueGrey),
+    final (icon, tone) = switch (notification.type) {
+      NotificationType.newMessage => (Icons.message, StatusTone.info),
+      NotificationType.joinRequest => (Icons.person_add, StatusTone.warning),
+      NotificationType.joinConfirmed => (Icons.check_circle, StatusTone.success),
+      NotificationType.invoiceCreated => (Icons.receipt, StatusTone.accent),
+      NotificationType.invoicePaid => (Icons.paid, StatusTone.highlight),
+      NotificationType.adminReview => (Icons.admin_panel_settings, StatusTone.danger),
+      NotificationType.account => (Icons.person_off, StatusTone.neutral),
+      NotificationType.review => (Icons.star_outline, StatusTone.warning),
+      NotificationType.general => (Icons.info, StatusTone.info),
     };
+    final iconColor = statusColors(context, tone).accent;
 
     final isRead = notification.isRead;
 

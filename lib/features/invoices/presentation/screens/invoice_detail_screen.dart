@@ -60,12 +60,7 @@ class _InvoiceBody extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final statusColor = switch (invoice.status) {
-      InvoiceStatus.pending => Colors.orange,
-      InvoiceStatus.paid => Colors.green,
-      InvoiceStatus.overdue => Colors.red,
-      InvoiceStatus.cancelled => Colors.grey,
-    };
+    final status = statusColors(context, invoiceTone(invoice.status));
 
     return ListView(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -75,7 +70,7 @@ class _InvoiceBody extends ConsumerWidget {
             width: double.infinity,
             padding: const EdgeInsets.all(AppSpacing.lg),
             decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.1),
+              color: status.container,
               borderRadius: BorderRadius.circular(AppBorderRadius.lg),
             ),
             child: Column(
@@ -85,13 +80,13 @@ class _InvoiceBody extends ConsumerWidget {
                       ? Icons.check_circle
                       : Icons.pending,
                   size: 48,
-                  color: statusColor,
+                  color: status.accent,
                 ),
                 const SizedBox(height: AppSpacing.md),
                 Text(
                   invoice.status.label,
                   style: theme.textTheme.headlineSmall?.copyWith(
-                    color: statusColor,
+                    color: status.onAccent,
                   ),
                 ),
                 const SizedBox(height: AppSpacing.sm),
@@ -106,45 +101,45 @@ class _InvoiceBody extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
-        _buildSection(
-          context,
-          'Invoice Details',
-          [
-            _row(context, 'Invoice ID', invoice.invoiceId),
-            _row(context, 'Created', AppFormatters.formatDateTime(invoice.createdAt)),
-            _row(context, 'Monthly Rent', AppFormatters.formatCurrency(invoice.monthlyRent)),
-            _row(
-              context,
-              'Commission (${invoice.commissionPercentage.toStringAsFixed(0)}%)',
-              AppFormatters.formatCurrency(invoice.commissionAmount),
-            ),
-            _row(context, 'Room ID', invoice.roomId),
-            _row(context, 'Join Request', invoice.joinRequestId),
-          ],
-        ),
+        _buildSection(context, 'Invoice Details', [
+          _row(context, 'Invoice ID', invoice.invoiceId),
+          _row(
+            context,
+            'Created',
+            AppFormatters.formatDateTime(invoice.createdAt),
+          ),
+          _row(
+            context,
+            'Monthly Rent',
+            AppFormatters.formatCurrency(invoice.monthlyRent),
+          ),
+          _row(
+            context,
+            'Commission (${invoice.commissionPercentage.toStringAsFixed(0)}%)',
+            AppFormatters.formatCurrency(invoice.commissionAmount),
+          ),
+          _row(context, 'Room ID', invoice.roomId),
+          _row(context, 'Join Request', invoice.joinRequestId),
+        ]),
         if (invoice.status == InvoiceStatus.paid) ...[
           const SizedBox(height: AppSpacing.lg),
-          _buildSection(
-            context,
-            'Payment',
-            [
-              // `paidAt` was force-unwrapped here, which crashed the screen
-              // for a paid invoice whose `paidAt` was missing (older
-              // documents, or an invoice marked as paid without a
-              // timestamp).
-              _row(
-                context,
-                'Paid At',
-                invoice.paidAt == null
-                    ? 'Not recorded'
-                    : AppFormatters.formatDateTime(invoice.paidAt!),
-              ),
-              if (invoice.paymentReference != null)
-                _row(context, 'Reference', invoice.paymentReference!),
-              if (invoice.upiTransactionId != null)
-                _row(context, 'UPI Transaction', invoice.upiTransactionId!),
-            ],
-          ),
+          _buildSection(context, 'Payment', [
+            // `paidAt` was force-unwrapped here, which crashed the screen
+            // for a paid invoice whose `paidAt` was missing (older
+            // documents, or an invoice marked as paid without a
+            // timestamp).
+            _row(
+              context,
+              'Paid At',
+              invoice.paidAt == null
+                  ? 'Not recorded'
+                  : AppFormatters.formatDateTime(invoice.paidAt!),
+            ),
+            if (invoice.paymentReference != null)
+              _row(context, 'Reference', invoice.paymentReference!),
+            if (invoice.upiTransactionId != null)
+              _row(context, 'UPI Transaction', invoice.upiTransactionId!),
+          ]),
         ],
         const SizedBox(height: AppSpacing.lg),
         _buildParties(context),

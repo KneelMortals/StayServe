@@ -10,7 +10,8 @@ class OwnerInvoicesScreen extends ConsumerStatefulWidget {
   const OwnerInvoicesScreen({super.key});
 
   @override
-  ConsumerState<OwnerInvoicesScreen> createState() => _OwnerInvoicesScreenState();
+  ConsumerState<OwnerInvoicesScreen> createState() =>
+      _OwnerInvoicesScreenState();
 }
 
 class _OwnerInvoicesScreenState extends ConsumerState<OwnerInvoicesScreen> {
@@ -99,11 +100,11 @@ class _OwnerInvoicesScreenState extends ConsumerState<OwnerInvoicesScreen> {
 
     return RefreshIndicator(
       onRefresh: () async {
-              // The indicator has to wait for the **new** data —
-              // `invalidate` returns nothing, so the spinner
-              // disappeared while the list was still loading.
-              final _ = await ref.refresh(myInvoicesProvider.future);
-            },
+        // The indicator has to wait for the **new** data —
+        // `invalidate` returns nothing, so the spinner
+        // disappeared while the list was still loading.
+        final _ = await ref.refresh(myInvoicesProvider.future);
+      },
       child: ListView.builder(
         padding: const EdgeInsets.all(AppSpacing.md),
         itemCount: invoices.length,
@@ -227,12 +228,7 @@ class _StatusBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = switch (status) {
-      InvoiceStatus.pending => Colors.orange,
-      InvoiceStatus.paid => Colors.green,
-      InvoiceStatus.overdue => Colors.red,
-      InvoiceStatus.cancelled => Colors.grey,
-    };
+    final badge = statusColors(context, invoiceTone(status));
 
     return Container(
       padding: const EdgeInsets.symmetric(
@@ -240,12 +236,12 @@ class _StatusBadge extends StatelessWidget {
         vertical: AppSpacing.xs,
       ),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
+        color: badge.container,
         borderRadius: BorderRadius.circular(AppBorderRadius.full),
       ),
       child: Text(
         status.label,
-        style: theme.textTheme.labelSmall?.copyWith(color: color),
+        style: theme.textTheme.labelSmall?.copyWith(color: badge.onAccent),
       ),
     );
   }

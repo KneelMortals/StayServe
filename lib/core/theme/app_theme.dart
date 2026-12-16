@@ -32,6 +32,34 @@ class AppColors {
   static const Color border = Color(0xFFBDBDBD);
   static const Color shadow = Color(0x1A000000);
 
+  // ---------------------------------------------------------------------------
+  // The surfaces of Apple
+  //
+  // iOS puts the cards on a **grouped background**: a soft grey behind white
+  // cards in the light mode, and pure black behind dark grey cards in the
+  // dark mode. The separation comes from the background and not from a border
+  // around every card — that is what makes the two modes look calm instead
+  // of busy, and it is the reason the app dropped the outline of the cards.
+  // ---------------------------------------------------------------------------
+  static const Color groupedBackground = Color(0xFFF2F2F7);
+  static const Color groupedBackgroundDark = Color(0xFF000000);
+  static const Color elevatedSurface = Color(0xFF1C1C1E);
+  static const Color elevatedSurfaceLight = Color(0xFFFFFFFF);
+
+  /// The hairline between two areas — the separator of iOS.
+  static const Color separator = Color(0xFFE5E5EA);
+  static const Color separatorDark = Color(0xFF38383A);
+
+  /// The stronger separator of iOS, for the edge of a grouped list.
+  static const Color opaqueSeparator = Color(0xFFC6C6C8);
+  static const Color opaqueSeparatorDark = Color(0xFF48484A);
+
+  /// The colour of the text of iOS — black in the light mode, white in the
+  /// dark one. Material uses a dark grey, which looks washed out next to a
+  /// pure white card.
+  static const Color label = Color(0xFF000000);
+  static const Color labelDark = Color(0xFFFFFFFF);
+
   static const Color chipBackground = Color(0xFFE8F5E9);
   static const Color chipText = Color(0xFF2E7D32);
 
@@ -185,22 +213,30 @@ class AppShadows {
 }
 
 /// The colour scheme used in **light** mode.
+///
+/// The surfaces are the ones of the light appearance of iOS: a soft grey
+/// background behind white cards, a hairline as the separator and a pure
+/// black label.
 const ColorScheme _lightScheme = ColorScheme.light(
   primary: AppColors.primary,
-  primaryContainer: Color(0xFFC8E6C9),
+  primaryContainer: Color(0xFFD7F0DC),
   onPrimaryContainer: AppColors.primaryDark,
   secondary: AppColors.secondary,
-  secondaryContainer: Color(0xFFD1E3FF),
+  secondaryContainer: Color(0xFFDCE9FF),
   onSecondaryContainer: AppColors.secondaryDark,
-  surface: AppColors.surface,
-  onSurface: AppColors.textOnSurface,
-  surfaceContainerHighest: Color(0xFFEEEEEE),
+  surface: AppColors.elevatedSurfaceLight,
+  onSurface: AppColors.label,
+  surfaceContainerHighest: Color(0xFFE9E9EE),
+  surfaceContainerHigh: Color(0xFFF0F0F4),
+  surfaceContainer: Color(0xFFF5F5F8),
+  surfaceContainerLow: Color(0xFFFAFAFC),
+  surfaceContainerLowest: Color(0xFFFFFFFF),
   error: AppColors.error,
   onPrimary: AppColors.textOnPrimary,
   onSecondary: AppColors.textOnSecondary,
   onError: AppColors.textOnError,
-  outline: AppColors.border,
-  outlineVariant: AppColors.divider,
+  outline: AppColors.opaqueSeparator,
+  outlineVariant: AppColors.separator,
 );
 
 /// The colour scheme used in **dark** mode.
@@ -214,15 +250,19 @@ const ColorScheme _darkScheme = ColorScheme.dark(
   secondary: Color(0xFF90CAF9),
   secondaryContainer: Color(0xFF0D47A1),
   onSecondaryContainer: Color(0xFFD1E3FF),
-  surface: AppColors.darkSurface,
-  onSurface: AppColors.darkTextPrimary,
-  surfaceContainerHighest: Color(0xFF2A2A2A),
+  surface: AppColors.elevatedSurface,
+  onSurface: AppColors.labelDark,
+  surfaceContainerHighest: Color(0xFF2C2C2E),
+  surfaceContainerHigh: Color(0xFF262629),
+  surfaceContainer: Color(0xFF202023),
+  surfaceContainerLow: Color(0xFF1A1A1C),
+  surfaceContainerLowest: Color(0xFF121214),
   error: Color(0xFFEF9A9A),
   onPrimary: Color(0xFF0B3D0E),
   onSecondary: Color(0xFF00325A),
   onError: Color(0xFF3B0909),
-  outline: Color(0xFF8E8E8E),
-  outlineVariant: AppColors.darkDivider,
+  outline: AppColors.opaqueSeparatorDark,
+  outlineVariant: AppColors.separatorDark,
 );
 
 /// Builds the text theme for the given [scheme].
@@ -271,8 +311,11 @@ ThemeData buildAppTheme(Brightness brightness) {
     useMaterial3: true,
     brightness: brightness,
     colorScheme: scheme,
-    scaffoldBackgroundColor:
-        isDark ? AppColors.darkBackground : AppColors.background,
+    // The grouped background of iOS: the cards float on it, so they do not
+    // need a border of their own.
+    scaffoldBackgroundColor: isDark
+        ? AppColors.groupedBackgroundDark
+        : AppColors.groupedBackground,
     appBarTheme: AppBarTheme(
       elevation: 0,
       backgroundColor: scheme.surface,
@@ -281,14 +324,16 @@ ThemeData buildAppTheme(Brightness brightness) {
       centerTitle: false,
       surfaceTintColor: Colors.transparent,
     ),
+    // A card of the grouped style of iOS: **no border** and no shadow of
+    // its own. The border around every card made the lists look like a
+    // table of cells; the card floats on the grouped background instead.
     cardTheme: CardThemeData(
       elevation: 0,
       color: scheme.surface,
-      shadowColor: AppColors.shadow,
+      shadowColor: isDark ? Colors.black : AppColors.shadow,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppBorderRadius.lg),
-        side: BorderSide(color: scheme.outlineVariant),
       ),
       margin: const EdgeInsets.all(AppSpacing.sm),
     ),
@@ -383,8 +428,13 @@ ThemeData buildAppTheme(Brightness brightness) {
       selectedColor: scheme.primaryContainer,
       disabledColor: scheme.outlineVariant,
       labelStyle: textTheme.labelMedium?.copyWith(color: scheme.onSurface),
-      secondaryLabelStyle: textTheme.labelMedium?.copyWith(color: scheme.onSurface),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+      secondaryLabelStyle: textTheme.labelMedium?.copyWith(
+        color: scheme.onSurface,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppBorderRadius.full),
         side: BorderSide(color: scheme.outlineVariant),
@@ -430,13 +480,17 @@ ThemeData buildAppTheme(Brightness brightness) {
       backgroundColor: scheme.surface,
       elevation: 8,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppBorderRadius.xl)),
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(AppBorderRadius.xl),
+        ),
       ),
       modalBackgroundColor: scheme.surface,
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: scheme.inverseSurface,
-      contentTextStyle: textTheme.bodyMedium?.copyWith(color: scheme.onInverseSurface),
+      contentTextStyle: textTheme.bodyMedium?.copyWith(
+        color: scheme.onInverseSurface,
+      ),
       actionTextColor: scheme.inversePrimary,
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(
@@ -458,7 +512,10 @@ ThemeData buildAppTheme(Brightness brightness) {
       space: 1,
     ),
     listTileTheme: ListTileThemeData(
-      contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.xs,
+      ),
       titleTextStyle: textTheme.bodyLarge,
       subtitleTextStyle: textTheme.bodySmall,
       leadingAndTrailingTextStyle: textTheme.bodyMedium,
@@ -485,7 +542,10 @@ ThemeData buildAppTheme(Brightness brightness) {
         borderRadius: BorderRadius.circular(AppBorderRadius.sm),
       ),
       textStyle: textTheme.labelSmall?.copyWith(color: scheme.onInverseSurface),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
     ),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((states) {

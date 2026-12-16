@@ -8,6 +8,7 @@ import '../../../../../models/join_request_model.dart';
 import '../../../messaging/presentation/providers/messaging_providers.dart';
 import '../../../messaging/presentation/widgets/interaction_status_notice.dart';
 import '../../../payments/presentation/widgets/platform_fee_sheet.dart';
+import '../../../reviews/presentation/screens/room_reviews_screen.dart';
 import '../providers/student_providers.dart';
 import '../widgets/room_visit_sheet.dart';
 
@@ -119,8 +120,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
                   onCancel: () => _cancelRequest(request),
                   onOpenRoom: () => context.push('/room/${request.roomId}'),
                   onVisit: () => showRoomVisitSheet(context, request.roomId),
-                  onReview: () =>
-                      context.push('/room/${request.roomId}/reviews'),
+                  onReview: () => openRoomReviews(context, request.roomId),
                   onMessage: () => _openChat(request),
                   onToggleBlock: (name, blockedByMe) =>
                       _toggleBlock(request, name, blockedByMe),
@@ -421,13 +421,13 @@ class _StudentRequestCard extends ConsumerWidget {
                   vertical: AppSpacing.xs,
                 ),
                 decoration: BoxDecoration(
-                  color: _statusColor(request.status).withValues(alpha: 0.1),
+                  color: statusColors(context, joinRequestTone(request.status)).container,
                   borderRadius: BorderRadius.circular(AppBorderRadius.full),
                 ),
                 child: Text(
                   request.status.label,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: _statusColor(request.status),
+                    color: _statusColor(context, request.status),
                   ),
                 ),
               ),
@@ -596,21 +596,8 @@ class _StudentRequestCard extends ConsumerWidget {
         request.advancePaymentStatus == PaymentStatus.rejected;
   }
 
-  Color _statusColor(JoinRequestStatus status) {
-    switch (status) {
-      case JoinRequestStatus.pending:
-        return Colors.orange;
-      case JoinRequestStatus.studentConfirmed:
-        return Colors.blue;
-      case JoinRequestStatus.ownerConfirmed:
-        return Colors.green;
-      case JoinRequestStatus.adminReviewed:
-        return Colors.teal;
-      case JoinRequestStatus.rejected:
-      case JoinRequestStatus.cancelled:
-        return Colors.grey;
-    }
-  }
+  Color _statusColor(BuildContext context, JoinRequestStatus status) =>
+      statusColors(context, joinRequestTone(status)).onAccent;
 }
 
 /// Asks the student whether they really want to cancel — and why.

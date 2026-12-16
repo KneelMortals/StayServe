@@ -228,27 +228,7 @@ class _AdminRequestCard extends ConsumerWidget {
         : request.roomTitle.trim().isNotEmpty
         ? request.roomTitle.trim()
         : request.roomId;
-    Color statusColor;
-    switch (request.status) {
-      case JoinRequestStatus.pending:
-        statusColor = Colors.orange;
-        break;
-      case JoinRequestStatus.studentConfirmed:
-        statusColor = Colors.blue;
-        break;
-      case JoinRequestStatus.ownerConfirmed:
-        statusColor = Colors.green;
-        break;
-      case JoinRequestStatus.adminReviewed:
-        statusColor = Colors.purple;
-        break;
-      case JoinRequestStatus.rejected:
-        statusColor = Colors.red;
-        break;
-      case JoinRequestStatus.cancelled:
-        statusColor = Colors.grey;
-        break;
-    }
+    final status = statusColors(context, joinRequestTone(request.status));
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -288,13 +268,13 @@ class _AdminRequestCard extends ConsumerWidget {
                     vertical: AppSpacing.xs,
                   ),
                   decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.1),
+                    color: status.container,
                     borderRadius: BorderRadius.circular(AppBorderRadius.full),
                   ),
                   child: Text(
                     request.status.label,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: statusColor,
+                      color: status.onAccent,
                     ),
                   ),
                 ),

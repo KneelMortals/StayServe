@@ -1053,23 +1053,20 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
                   Text(
                     AppConstants.appName,
                     style: theme.textTheme.headlineLarge?.copyWith(
-                      color: AppColors.textPrimary,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const SizedBox(height: AppSpacing.sm),
                   Text(
                     'Find your perfect stay',
-                    style: theme.textTheme.bodyLarge?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
+                    style: theme.textTheme.bodyLarge,
                   ),
                   const SizedBox(height: AppSpacing.xxl),
                   if (_retryActionVisible) ...[
-                    const Icon(
+                    Icon(
                       Icons.error_outline,
                       size: 44,
-                      color: AppColors.textPrimary,
+                      color: theme.colorScheme.onSurface,
                     ),
                     const SizedBox(height: AppSpacing.md),
                     FilledButton.icon(
@@ -1077,22 +1074,20 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
                       icon: const Icon(Icons.refresh),
                       label: const Text('Try again'),
                       style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
+                        backgroundColor: theme.colorScheme.primary,
+                        foregroundColor: theme.colorScheme.onPrimary,
                       ),
                     ),
                   ] else
-                    const CircularProgressIndicator(
+                    CircularProgressIndicator(
                       valueColor: AlwaysStoppedAnimation<Color>(
-                        AppColors.primary,
+                        theme.colorScheme.primary,
                       ),
                     ),
                   const SizedBox(height: AppSpacing.lg),
                   Text(
                     _statusMessage,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: AppColors.textSecondary,
-                    ),
+                    style: theme.textTheme.bodyMedium,
                     textAlign: TextAlign.center,
                   ),
                 ],

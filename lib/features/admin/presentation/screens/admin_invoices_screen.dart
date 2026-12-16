@@ -249,21 +249,7 @@ class _AdminInvoiceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    Color statusColor;
-    switch (invoice.status) {
-      case InvoiceStatus.pending:
-        statusColor = Colors.orange;
-        break;
-      case InvoiceStatus.paid:
-        statusColor = Colors.green;
-        break;
-      case InvoiceStatus.overdue:
-        statusColor = Colors.red;
-        break;
-      case InvoiceStatus.cancelled:
-        statusColor = Colors.grey;
-        break;
-    }
+    final status = statusColors(context, invoiceTone(invoice.status));
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -309,12 +295,12 @@ class _AdminInvoiceCard extends StatelessWidget {
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
                     decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.1),
+                      color: status.container,
                       borderRadius: BorderRadius.circular(AppBorderRadius.full),
                     ),
                     child: Text(
                       invoice.status.label,
-                      style: theme.textTheme.labelSmall?.copyWith(color: statusColor),
+                      style: theme.textTheme.labelSmall?.copyWith(color: status.onAccent),
                     ),
                   ),
                 ],
