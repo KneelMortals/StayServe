@@ -439,13 +439,13 @@ class _JoinRequestCard extends ConsumerWidget {
                   vertical: AppSpacing.xs,
                 ),
                 decoration: BoxDecoration(
-                  color: _statusColor(request.status).withValues(alpha: 0.1),
+                  color: statusColors(context, joinRequestTone(request.status)).container,
                   borderRadius: BorderRadius.circular(AppBorderRadius.full),
                 ),
                 child: Text(
                   request.status.label,
                   style: theme.textTheme.labelSmall?.copyWith(
-                    color: _statusColor(request.status),
+                    color: _statusColor(context, request.status),
                   ),
                 ),
               ),
@@ -500,7 +500,7 @@ class _JoinRequestCard extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: AppSpacing.md),
-          _buildLifecycleNotice(theme),
+          _buildLifecycleNotice(context, theme),
           if (!interactionReady) ...[
             const SizedBox(height: AppSpacing.md),
             InteractionStatusNotice(
@@ -552,15 +552,6 @@ class _JoinRequestCard extends ConsumerWidget {
                   ButtonType.primary,
                 ),
               ],
-              // The owner may also walk away from a request they already
-              // accepted — as long as nothing was paid for it yet.
-              if (_canCancel) ...[
-                _actionButton(
-                  'Cancel request',
-                  isBusy ? null : onCancel,
-                  ButtonType.danger,
-                ),
-              ],
               if (_canPayFee) ...[
                 _actionButton(
                   'Pay platform fee',
@@ -579,6 +570,22 @@ class _JoinRequestCard extends ConsumerWidget {
               ],
             ],
           ),
+          // The owner may also walk away from a request they already
+          // accepted — as long as nothing was paid for it yet.
+          //
+          // That cannot be undone, so the button is not pressed but
+          // **held**: a line fills up while the finger rests on it, and
+          // the request is only cancelled when the line is full.
+          if (_canCancel) ...[
+            const SizedBox(height: AppSpacing.sm),
+            HoldToConfirmButton(
+              label: 'Hold to cancel the request',
+              icon: Icons.close,
+              destructive: true,
+              onConfirmed: isBusy ? null : onCancel,
+              semanticHint: 'Press and hold to cancel this request',
+            ),
+          ],
         ],
       ),
     );
@@ -586,7 +593,7 @@ class _JoinRequestCard extends ConsumerWidget {
 
   /// Explains the next step without treating an accepted or submitted
   /// request as an active booking.
-  Widget _buildLifecycleNotice(ThemeData theme) {
+  Widget _buildLifecycleNotice(BuildContext context, ThemeData theme) {
     final paymentStatus = request.advancePaymentStatus;
     final paymentVerified =
         request.advancePaid || paymentStatus == PaymentStatus.verified;
@@ -599,7 +606,7 @@ class _JoinRequestCard extends ConsumerWidget {
     switch (request.status) {
       case JoinRequestStatus.pending:
         icon = Icons.schedule;
-        color = Colors.orange;
+        color = statusColors(context, StatusTone.warning).accent;
         title = 'Waiting for your approval';
         subtitle =
             'Approve the request next. The student must then confirm before '
@@ -607,7 +614,7 @@ class _JoinRequestCard extends ConsumerWidget {
         break;
       case JoinRequestStatus.ownerConfirmed:
         icon = Icons.check_circle_outline;
-        color = Colors.green;
+        color = statusColors(context, StatusTone.success).accent;
         title = 'Owner accepted';
         subtitle =
             'Waiting for the student to confirm. The platform fee is not '
@@ -616,28 +623,28 @@ class _JoinRequestCard extends ConsumerWidget {
       case JoinRequestStatus.studentConfirmed:
         if (paymentStatus == PaymentStatus.submitted) {
           icon = Icons.hourglass_top;
-          color = Colors.blue;
+          color = statusColors(context, StatusTone.info).accent;
           title = 'Platform fee submitted for verification';
           subtitle =
               'Awaiting admin verification. The room is not active until the '
               'payment is verified.';
         } else if (paymentStatus == PaymentStatus.rejected) {
           icon = Icons.error_outline;
-          color = Colors.red;
+          color = statusColors(context, StatusTone.danger).accent;
           title = 'Platform fee could not be verified';
           subtitle =
               'The request is payable again and must be resubmitted for admin '
               'verification.';
         } else if (paymentVerified) {
           icon = Icons.verified;
-          color = Colors.green;
+          color = statusColors(context, StatusTone.success).accent;
           title = 'Platform fee verified';
           subtitle =
               'The request is waiting for the admin-reviewed booking state. It '
               'is not active yet.';
         } else {
           icon = Icons.check_circle_outline;
-          color = Colors.blue;
+          color = statusColors(context, StatusTone.info).accent;
           title = 'Student confirmed';
           subtitle = request.platformFeePayer == 'owner'
               ? 'You can now submit the platform fee for admin verification.'
@@ -647,7 +654,7 @@ class _JoinRequestCard extends ConsumerWidget {
         break;
       case JoinRequestStatus.adminReviewed:
         icon = Icons.task_alt;
-        color = Colors.teal;
+        color = statusColors(context, StatusTone.highlight).accent;
         title = paymentVerified
             ? 'Payment verified — booking activated'
             : 'Booking admin-reviewed and activated';
@@ -657,21 +664,21 @@ class _JoinRequestCard extends ConsumerWidget {
         break;
       case JoinRequestStatus.rejected:
         icon = Icons.cancel_outlined;
-        color = Colors.grey;
+        color = statusColors(context, StatusTone.neutral).accent;
         title = 'Request declined';
         subtitle = 'This request is closed and no longer needs a payment.';
         break;
       case JoinRequestStatus.cancelled:
         if (paymentVerified || request.platformCutTaken) {
           icon = Icons.event_busy_outlined;
-          color = Colors.teal;
+          color = statusColors(context, StatusTone.highlight).accent;
           title = 'Booking ended — payment history retained';
           subtitle =
               'This booking is no longer active. Payment and invoice history '
               'remain unchanged; no refund is implied.';
         } else {
           icon = Icons.cancel_outlined;
-          color = Colors.grey;
+          color = statusColors(context, StatusTone.neutral).accent;
           title = 'Request cancelled';
           subtitle = 'This request is closed and no longer needs a payment.';
         }
@@ -764,21 +771,8 @@ class _JoinRequestCard extends ConsumerWidget {
     );
   }
 
-  Color _statusColor(JoinRequestStatus status) {
-    switch (status) {
-      case JoinRequestStatus.pending:
-        return Colors.orange;
-      case JoinRequestStatus.studentConfirmed:
-        return Colors.blue;
-      case JoinRequestStatus.ownerConfirmed:
-        return Colors.green;
-      case JoinRequestStatus.adminReviewed:
-        return Colors.teal;
-      case JoinRequestStatus.rejected:
-      case JoinRequestStatus.cancelled:
-        return Colors.grey;
-    }
-  }
+  Color _statusColor(BuildContext context, JoinRequestStatus status) =>
+      statusColors(context, joinRequestTone(status)).onAccent;
 }
 
 class _CancelBookingDialog extends StatefulWidget {

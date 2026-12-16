@@ -104,10 +104,12 @@ class OwnerDashboardScreen extends ConsumerWidget {
           runSpacing: AppSpacing.md,
           children: actions
               .map(
-                (action) => _ActionCard(
-                  title: action.$1,
-                  icon: action.$2,
-                  onTap: action.$3,
+                (action) => MagneticButton(
+                  child: _ActionCard(
+                    title: action.$1,
+                    icon: action.$2,
+                    onTap: action.$3,
+                  ),
                 ),
               )
               .toList(),

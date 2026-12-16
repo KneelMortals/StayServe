@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
+import '../motion/index.dart';
 import '../theme/app_theme.dart';
 import '../utils/validators.dart';
 
@@ -27,86 +28,78 @@ class AppButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final isDisabled = onPressed == null || isLoading;
 
-    Widget child = isLoading
-        ? SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(
-              strokeWidth: 2,
-              valueColor: AlwaysStoppedAnimation<Color>(
-                type == ButtonType.primary
-                    ? theme.colorScheme.onPrimary
-                    : theme.colorScheme.primary,
-              ),
-            ),
-          )
-        : Row(
-            mainAxisSize: isFullWidth ? MainAxisSize.max : MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (icon != null) ...[icon!, const SizedBox(width: 8)],
-              // The label is flexible and may use a second line: a long label
-              // ("Continue with Google") used to be drawn outside of the
-              // button, which is what made the words and the boxes overlap.
-              // A second line is better than a cut word, and the button grows
-              // with it.
-              Flexible(
-                child: Text(
-                  label,
-                  style: theme.textTheme.labelLarge,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ],
-          );
+    // The colour of the text and of the ring. The primary button is filled
+    // with the primary colour, so its text is the "on primary" colour; the
+    // other buttons stand on the surface and use the primary colour.
+    final foreground = type == ButtonType.primary
+        ? theme.colorScheme.onPrimary
+        : theme.colorScheme.primary;
 
-    switch (type) {
-      case ButtonType.primary:
-        return SizedBox(
-          width: isFullWidth ? double.infinity : null,
-          child: ElevatedButton(
-            onPressed: isDisabled ? null : onPressed,
-            style: style,
-            child: child,
+    // The label is flexible and may use a second line: a long label
+    // ("Continue with Google") used to be drawn outside of the
+    // button, which is what made the words and the boxes overlap.
+    // A second line is better than a cut word, and the button grows
+    // with it.
+    final idle = Row(
+      mainAxisSize: isFullWidth ? MainAxisSize.max : MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (icon != null) ...[icon!, const SizedBox(width: 8)],
+        Flexible(
+          child: Text(
+            label,
+            style: theme.textTheme.labelLarge,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
           ),
-        );
-      case ButtonType.secondary:
-        return SizedBox(
-          width: isFullWidth ? double.infinity : null,
-          child: OutlinedButton(
-            onPressed: isDisabled ? null : onPressed,
-            style: style,
-            child: child,
-          ),
-        );
-      case ButtonType.text:
-        return SizedBox(
-          width: isFullWidth ? double.infinity : null,
-          child: TextButton(
-            onPressed: isDisabled ? null : onPressed,
-            style: style,
-            child: child,
-          ),
-        );
-      case ButtonType.danger:
-        return SizedBox(
-          width: isFullWidth ? double.infinity : null,
-          child: ElevatedButton(
-            onPressed: isDisabled ? null : onPressed,
-            style:
-                style ??
-                ElevatedButton.styleFrom(
-                  backgroundColor: theme.colorScheme.error,
-                  foregroundColor: theme.colorScheme.onError,
-                ),
-            child: child,
-          ),
-        );
-    }
+        ),
+      ],
+    );
+
+    // The button turns into a small ring while it works, so the user sees
+    // that the app is still busy without the layout jumping.
+    return ButtonToProgress(
+      label: label,
+      loading: isLoading,
+      onPressed: onPressed,
+      idleChild: idle,
+      foregroundColor: foreground,
+      buttonBuilder: (context, content, onPressed) {
+        switch (type) {
+          case ButtonType.primary:
+            return ElevatedButton(
+              onPressed: onPressed,
+              style: style,
+              child: content,
+            );
+          case ButtonType.secondary:
+            return OutlinedButton(
+              onPressed: onPressed,
+              style: style,
+              child: content,
+            );
+          case ButtonType.text:
+            return TextButton(
+              onPressed: onPressed,
+              style: style,
+              child: content,
+            );
+          case ButtonType.danger:
+            return ElevatedButton(
+              onPressed: onPressed,
+              style:
+                  style ??
+                  ElevatedButton.styleFrom(
+                    backgroundColor: theme.colorScheme.error,
+                    foregroundColor: theme.colorScheme.onError,
+                  ),
+              child: content,
+            );
+        }
+      },
+    );
   }
 }
 

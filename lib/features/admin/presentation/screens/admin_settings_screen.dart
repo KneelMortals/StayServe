@@ -262,9 +262,9 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
             Text('Platform Settings', style: theme.textTheme.titleLarge),
             const SizedBox(height: AppSpacing.md),
             maintenanceAsync.when(
-              data: (maintenance) => SwitchListTile(
-                title: const Text('Maintenance Mode'),
-                subtitle: const Text('Disable new bookings and show maintenance message'),
+              data: (maintenance) => _SquashSwitchTile(
+                title: 'Maintenance Mode',
+                subtitle: 'Disable new bookings and show maintenance message',
                 value: maintenance,
                 onChanged: (value) async {
                   final error = await ref
@@ -277,23 +277,21 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
                   );
                 },
               ),
-              loading: () => SwitchListTile(
-                title: const Text('Maintenance Mode'),
-                subtitle: const Text('Loading...'),
+              loading: () => const _SquashSwitchTile(
+                title: 'Maintenance Mode',
+                subtitle: 'Loading...',
                 value: false,
-                onChanged: null,
               ),
-              error: (_, _) => SwitchListTile(
-                title: const Text('Maintenance Mode'),
-                subtitle: const Text('Error loading setting'),
+              error: (_, _) => const _SquashSwitchTile(
+                title: 'Maintenance Mode',
+                subtitle: 'Error loading setting',
                 value: false,
-                onChanged: null,
               ),
             ),
             notificationsAsync.when(
-              data: (enabled) => SwitchListTile(
-                title: const Text('Enable Notifications'),
-                subtitle: const Text('Send in-app notifications for important events'),
+              data: (enabled) => _SquashSwitchTile(
+                title: 'Enable Notifications',
+                subtitle: 'Send in-app notifications for important events',
                 value: enabled,
                 onChanged: (value) async {
                   final error = await ref
@@ -306,17 +304,15 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
                   );
                 },
               ),
-              loading: () => SwitchListTile(
-                title: const Text('Enable Notifications'),
-                subtitle: const Text('Loading...'),
+              loading: () => const _SquashSwitchTile(
+                title: 'Enable Notifications',
+                subtitle: 'Loading...',
                 value: false,
-                onChanged: null,
               ),
-              error: (_, _) => SwitchListTile(
-                title: const Text('Enable Notifications'),
-                subtitle: const Text('Error loading setting'),
+              error: (_, _) => const _SquashSwitchTile(
+                title: 'Enable Notifications',
+                subtitle: 'Error loading setting',
                 value: false,
-                onChanged: null,
               ),
             ),
           ],
@@ -417,6 +413,37 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
 ///
 /// The button is below the text — in the trailing slot of a list tile
 /// there was no room for it on a narrow phone.
+/// A row with a switch which **squashes** while it is pressed.
+///
+/// The switch of the platform settings uses the same little switch as the
+/// rest of the app, so the whole product feels like one thing.
+class _SquashSwitchTile extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  const _SquashSwitchTile({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: SquashToggle(
+        value: value,
+        semanticLabel: title,
+        onChanged: onChanged,
+      ),
+    );
+  }
+}
+
 class _MaintenanceAction extends StatelessWidget {
   final IconData icon;
   final Color color;

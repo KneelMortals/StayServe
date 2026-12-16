@@ -93,33 +93,10 @@ class _StudentSearchScreenState extends ConsumerState<StudentSearchScreen> {
                   AppSpacing.md,
                   AppSpacing.sm,
                 ),
-                child: TextField(
+                child: SearchExpand(
                   controller: _searchController,
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: 'Search by location, area...',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: filters.searchTerm.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () {
-                              _debounce?.cancel();
-                              _searchController.clear();
-                              _updateFilters(
-                                ref
-                                    .read(roomSearchFiltersProvider)
-                                    .copyWith(searchTerm: ''),
-                              );
-                            },
-                          )
-                        : null,
-                    filled: true,
-                    fillColor: Theme.of(context).colorScheme.surface,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(AppBorderRadius.md),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
+                  hintText: 'Search by location, area...',
+                  semanticLabel: 'Search rooms',
                   onChanged: _onSearchChanged,
                   onSubmitted: (value) {
                     _debounce?.cancel();
@@ -142,7 +119,11 @@ class _StudentSearchScreenState extends ConsumerState<StudentSearchScreen> {
           const Divider(height: 1),
           Expanded(
             child: roomsAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
+              loading: () => const SkeletonHandoff(
+                loading: true,
+                skeleton: _RoomListSkeleton(),
+                child: SizedBox.shrink(),
+              ),
               error: (error, _) => _ErrorState(
                 message: 'Could not load rooms',
                 onRetry: () {
@@ -202,9 +183,13 @@ class _StudentSearchScreenState extends ConsumerState<StudentSearchScreen> {
                       final room = rooms[roomIndex];
                       return Padding(
                         padding: const EdgeInsets.only(bottom: AppSpacing.md),
-                        child: RoomCard(
-                          room: room,
-                          distanceKm: roomDistanceFromUser(room, location),
+                        // The card leans into the movement of the finger
+                        // and settles back when it rests.
+                        child: VelocityTilt(
+                          child: RoomCard(
+                            room: room,
+                            distanceKm: roomDistanceFromUser(room, location),
+                          ),
                         ),
                       );
                     }
@@ -554,6 +539,38 @@ const Object _anyFilter = _AnyFilter();
 
 class _AnyFilter {
   const _AnyFilter();
+}
+
+/// The placeholder of the list of rooms while they are loading.
+///
+/// It has the shape of the cards which are coming, so the list does not
+/// jump when the rooms arrive.
+class _RoomListSkeleton extends StatelessWidget {
+  const _RoomListSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < 3; i++) ...[
+            if (i > 0) const SizedBox(height: AppSpacing.md),
+            Container(
+              height: 120,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(AppBorderRadius.lg),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 class _ErrorState extends StatelessWidget {

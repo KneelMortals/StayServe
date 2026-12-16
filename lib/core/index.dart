@@ -1,6 +1,8 @@
 export 'constants/app_constants.dart';
 export 'constants/enums.dart';
 export 'theme/app_theme.dart';
+export 'theme/status_colors.dart';
+export 'motion/index.dart';
 export 'theme/theme_controller.dart';
 export 'routing/app_router.dart';
 export 'routing/previous_page_button.dart';

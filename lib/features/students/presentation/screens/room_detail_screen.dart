@@ -12,6 +12,7 @@ import '../../../../../services/user_location_provider.dart';
 import '../../../messaging/presentation/providers/messaging_providers.dart';
 import '../../../messaging/presentation/widgets/interaction_status_notice.dart';
 import '../../../reviews/presentation/providers/review_providers.dart';
+import '../../../reviews/presentation/screens/room_reviews_screen.dart';
 import '../providers/student_providers.dart';
 import '../widgets/room_visit_sheet.dart';
 
@@ -253,10 +254,16 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
       expandedHeight: 300,
       pinned: true,
       actions: [
-        IconButton(
-          tooltip: _isSaved ? 'Remove from saved' : 'Save room',
-          icon: Icon(_isSaved ? Icons.bookmark : Icons.bookmark_border),
-          onPressed: _toggleSaved,
+        // The heart fills with a liquid when the room is saved — the
+        // water is the sign that the room is kept.
+        Padding(
+          padding: const EdgeInsets.only(right: AppSpacing.md),
+          child: LiquidHeart(
+            filled: _isSaved,
+            size: 26,
+            semanticLabel: _isSaved ? 'Remove from saved' : 'Save room',
+            onChanged: (_) => _toggleSaved(),
+          ),
         ),
       ],
       flexibleSpace: FlexibleSpaceBar(
@@ -620,7 +627,7 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
         ),
         const SizedBox(height: AppSpacing.sm),
         InkWell(
-          onTap: () => context.push('/room/${room.roomId}/reviews'),
+          onTap: () => openRoomReviews(context, room.roomId),
           borderRadius: BorderRadius.circular(AppBorderRadius.md),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
@@ -1082,13 +1089,17 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
         ),
         const SizedBox(width: AppSpacing.md),
         Expanded(
-          child: AppButton(
-            label: 'Request to Book',
-            onPressed: _busy || !interactionReady || contactBlocked
-                ? null
-                : () => _showBookingDialog(context, room),
-            isLoading: _busy,
-            type: ButtonType.primary,
+          // The button leans towards the pointer, so the eye is led to
+          // the one action the student wants here.
+          child: MagneticButton(
+            child: AppButton(
+              label: 'Request to Book',
+              onPressed: _busy || !interactionReady || contactBlocked
+                  ? null
+                  : () => _showBookingDialog(context, room),
+              isLoading: _busy,
+              type: ButtonType.primary,
+            ),
           ),
         ),
       ],

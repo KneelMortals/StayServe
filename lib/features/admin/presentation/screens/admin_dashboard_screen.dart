@@ -435,9 +435,13 @@ class AdminDashboardScreen extends ConsumerWidget {
               ),
             );
           },
-          loading: () => const Padding(
-            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
-            child: Center(child: CircularProgressIndicator()),
+          // The placeholder has the shape of the rows which are coming,
+          // so the list does not jump when they arrive.
+          loading: () => const SkeletonHandoff(
+            loading: true,
+            placeholderLines: 4,
+            placeholderHeight: 44,
+            child: SizedBox.shrink(),
           ),
           // The dashboard is still useful without the activity — a failure
           // here must not take the whole screen down.
@@ -499,10 +503,12 @@ class AdminDashboardScreen extends ConsumerWidget {
               mainAxisSpacing: AppSpacing.sm,
               childAspectRatio: 1.75,
               children: actions
-                  .map((action) => _ActionCard(
-                        title: action.$1,
-                        icon: action.$2,
-                        route: action.$3,
+                  .map((action) => MagneticButton(
+                        child: _ActionCard(
+                          title: action.$1,
+                          icon: action.$2,
+                          route: action.$3,
+                        ),
                       ))
                   .toList(),
             );

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../motion/index.dart';
 import '../theme/theme_controller.dart';
 
 /// The light/dark switch in the profile section.
@@ -20,20 +21,25 @@ class ThemeModeSwitch extends ConsumerWidget {
     final isDark = mode == ThemeMode.dark ||
         (mode == ThemeMode.system && platformIsDark);
 
-    return SwitchListTile.adaptive(
-      secondary: Icon(isDark ? Icons.dark_mode : Icons.light_mode),
+    // The switch of the app is a little switch of its own: it flattens
+    // while it is pressed and springs back when the finger leaves.
+    return ListTile(
+      leading: Icon(isDark ? Icons.dark_mode : Icons.light_mode),
       title: const Text('Dark mode'),
       subtitle: Text(
         isDark
             ? 'The app uses the dark theme'
             : 'The app uses the light theme',
       ),
-      value: isDark,
-      onChanged: (value) {
-        ref
-            .read(themeModeProvider.notifier)
-            .setMode(value ? ThemeMode.dark : ThemeMode.light);
-      },
+      trailing: SquashToggle(
+        value: isDark,
+        semanticLabel: 'Dark mode',
+        onChanged: (value) {
+          ref
+              .read(themeModeProvider.notifier)
+              .setMode(value ? ThemeMode.dark : ThemeMode.light);
+        },
+      ),
     );
   }
 }

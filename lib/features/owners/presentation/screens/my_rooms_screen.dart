@@ -251,6 +251,40 @@ class _RoomManagementCardState extends ConsumerState<_RoomManagementCard> {
                         ],
                       ),
                     ),
+                    // The menu grows out of the button which opened it, so
+                    // the eye stays on the listing it belongs to.
+                    OriginAwareMenu(
+                      semanticLabel: 'Actions for this listing',
+                      triggerBuilder: (onTap) => IconButton(
+                        tooltip: 'Actions',
+                        icon: const Icon(Icons.more_vert),
+                        onPressed: onTap,
+                      ),
+                      items: [
+                        OriginMenuItem(
+                          label: 'Edit listing',
+                          icon: Icons.edit_outlined,
+                          onTap: () =>
+                              context.push('/owner/rooms/edit/${room.roomId}'),
+                        ),
+                        OriginMenuItem(
+                          label: room.currentOccupancy > 0 || isOccupied
+                              ? 'Make available'
+                              : 'Mark occupied',
+                          icon: room.currentOccupancy > 0 || isOccupied
+                              ? Icons.lock_open
+                              : Icons.lock,
+                          onTap: _busy
+                              ? null
+                              : () => _toggleOccupied(context, ref),
+                        ),
+                        OriginMenuItem(
+                          label: 'Booking requests',
+                          icon: Icons.assignment_outlined,
+                          onTap: () => context.push('/owner/requests'),
+                        ),
+                      ],
+                    ),
                     Icon(
                       Icons.chevron_right,
                       color: theme.colorScheme.onSurfaceVariant,

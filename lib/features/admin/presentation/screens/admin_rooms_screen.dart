@@ -63,14 +63,29 @@ class _AdminRoomsScreenState extends ConsumerState<AdminRoomsScreen> {
           // clickable but did nothing.
           onPressed: () => _showSearch(context),
         ),
-        IconButton(
-          icon: const Icon(Icons.filter_list),
-          tooltip: 'Filter by status',
-          onPressed: () => _showStatusFilter(context),
-        ),
       ],
       body: Column(
         children: [
+          // The status is picked with a pill which glides to the entry
+          // which was chosen — one tap instead of a sheet.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.sm,
+              AppSpacing.md,
+              0,
+            ),
+            child: GlidePill<RoomStatus?>(
+              selected: _statusFilter,
+              height: 36,
+              onSelected: (value) => setState(() => _statusFilter = value),
+              items: [
+                const GlidePillItem<RoomStatus?>(value: null, label: 'All'),
+                for (final status in RoomStatus.values)
+                  GlidePillItem<RoomStatus?>(value: status, label: status.label),
+              ],
+            ),
+          ),
           if (_searchTerm.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(
@@ -251,19 +266,6 @@ class _AdminRoomsScreenState extends ConsumerState<AdminRoomsScreen> {
     );
   }
 
-  Future<void> _showStatusFilter(BuildContext context) async {
-    final selected = await RadioFilterSheet.show<RoomStatus>(
-      context,
-      title: 'Filter by Status',
-      options: RoomStatus.values,
-      labelBuilder: (status) => status.label,
-      allLabel: 'All Statuses',
-      initialValue: _statusFilter,
-    );
-    if (!mounted) return;
-    setState(() => _statusFilter = selected);
-  }
-
   void _confirmDeleteRoom(BuildContext context, WidgetRef ref, RoomModel room) {
     final screenContext = context;
     showDialog(
@@ -331,19 +333,7 @@ class _AdminRoomCard extends ConsumerWidget {
         ? 'Owner: ${room.ownerId}'
         : 'Owner: $ownerName';
 
-    Color statusColor;
-    switch (room.status) {
-      case RoomStatus.available:
-        statusColor = Colors.green;
-        break;
-      case RoomStatus.occupied:
-        statusColor = Colors.orange;
-        break;
-      case RoomStatus.inactive:
-      case RoomStatus.draft:
-        statusColor = Colors.grey;
-        break;
-    }
+    final status = statusColors(context, roomTone(room.status));
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.md),
@@ -423,7 +413,7 @@ class _AdminRoomCard extends ConsumerWidget {
                             vertical: AppSpacing.xs,
                           ),
                           decoration: BoxDecoration(
-                            color: statusColor.withValues(alpha: 0.1),
+                            color: status.container,
                             borderRadius: BorderRadius.circular(
                               AppBorderRadius.full,
                             ),
@@ -431,7 +421,7 @@ class _AdminRoomCard extends ConsumerWidget {
                           child: Text(
                             room.status.label,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: statusColor,
+                              color: status.onAccent,
                             ),
                           ),
                         ),
@@ -448,38 +438,36 @@ class _AdminRoomCard extends ConsumerWidget {
                   ],
                 ),
               ),
-              PopupMenuButton<String>(
-                tooltip: 'Actions',
-                onSelected: (value) {
-                  switch (value) {
-                    case 'messageOwner':
-                      onMessageOwner(ownerAsync.valueOrNull);
-                      break;
-                    case 'status':
-                      _showStatusDialog(context);
-                      break;
-                    case 'delete':
-                      onDelete();
-                      break;
-                  }
-                },
-                itemBuilder: (context) => [
+              // The menu grows out of the button which opened it, so the
+              // eye never has to travel to the other corner of the screen.
+              OriginAwareMenu(
+                semanticLabel: 'Actions for this room',
+                triggerBuilder: (onTap) => IconButton(
+                  tooltip: 'Actions',
+                  icon: const Icon(Icons.more_vert),
+                  onPressed: onTap,
+                ),
+                items: [
                   // The administrator has to be able to write to the owner
                   // of a listing **from the listing itself**. The action is
                   // always offered — a missing menu entry looks exactly
                   // like a missing feature.
                   if (room.ownerId.trim().isNotEmpty)
-                    const PopupMenuItem(
-                      value: 'messageOwner',
-                      child: Text('Message owner'),
+                    OriginMenuItem(
+                      label: 'Message owner',
+                      icon: Icons.mail_outline,
+                      onTap: () => onMessageOwner(ownerAsync.valueOrNull),
                     ),
-                  const PopupMenuItem(
-                    value: 'status',
-                    child: Text('Change Status'),
+                  OriginMenuItem(
+                    label: 'Change Status',
+                    icon: Icons.swap_horiz,
+                    onTap: () => _showStatusDialog(context),
                   ),
-                  const PopupMenuItem(
-                    value: 'delete',
-                    child: Text('Delete Room'),
+                  OriginMenuItem(
+                    label: 'Delete Room',
+                    icon: Icons.delete_outline,
+                    destructive: true,
+                    onTap: onDelete,
                   ),
                 ],
               ),
