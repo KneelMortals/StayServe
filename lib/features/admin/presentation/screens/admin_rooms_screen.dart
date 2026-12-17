@@ -71,9 +71,9 @@ class _AdminRoomsScreenState extends ConsumerState<AdminRoomsScreen> {
           Padding(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.md,
-              AppSpacing.sm,
               AppSpacing.md,
-              0,
+              AppSpacing.md,
+              AppSpacing.sm,
             ),
             child: GlidePill<RoomStatus?>(
               selected: _statusFilter,
@@ -82,7 +82,10 @@ class _AdminRoomsScreenState extends ConsumerState<AdminRoomsScreen> {
               items: [
                 const GlidePillItem<RoomStatus?>(value: null, label: 'All'),
                 for (final status in RoomStatus.values)
-                  GlidePillItem<RoomStatus?>(value: status, label: status.label),
+                  GlidePillItem<RoomStatus?>(
+                    value: status,
+                    label: status.label,
+                  ),
               ],
             ),
           ),

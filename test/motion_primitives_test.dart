@@ -27,6 +27,12 @@ Widget _wrapWithoutMotion(Widget child) {
   );
 }
 
+/// The place and the size of a widget on the screen.
+Rect _rectOf(WidgetTester tester, Finder finder) {
+  final box = tester.renderObject<RenderBox>(finder);
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
 /// The opacity of the closest animated opacity above the given widget.
 double _opacityAbove(WidgetTester tester, Finder child) {
   final opacity = tester.widget<AnimatedOpacity>(
@@ -234,10 +240,106 @@ void main() {
         ),
       );
 
-      final positioned = tester.widget<AnimatedPositioned>(
-        find.byType(AnimatedPositioned),
+      // Every entry is as wide as its own label, so the pill has to sit
+      // exactly over the word which is selected — no more, no less.
+      final all = _rectOf(tester, find.text('All'));
+      final near = _rectOf(tester, find.text('Near'));
+      final pill = _rectOf(
+        tester,
+        find.descendant(
+          of: find.byType(AnimatedPositioned),
+          matching: find.byType(DecoratedBox),
+        ),
       );
-      expect(positioned.left, 120);
+
+      expect(pill.left, lessThanOrEqualTo(near.left));
+      expect(pill.right, greaterThanOrEqualTo(near.right));
+      expect(pill.left, greaterThanOrEqualTo(all.right));
+    });
+
+    testWidgets('the labels stand in the middle of the strip', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          SizedBox(
+            width: 240,
+            child: GlidePill<String>(
+              selected: 'all',
+              items: const [
+                GlidePillItem(value: 'all', label: 'All'),
+                GlidePillItem(value: 'near', label: 'Near'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final strip = _rectOf(tester, find.byType(GlidePill<String>));
+      final all = _rectOf(tester, find.text('All'));
+
+      // The word is in the middle of the strip — it used to sit on its
+      // upper edge, which made the filters look as if they were lying on
+      // the title above them.
+      expect(all.top, greaterThan(strip.top));
+      expect(all.bottom, lessThan(strip.bottom));
+      expect(strip.top + strip.height - all.bottom, closeTo(
+        all.top - strip.top,
+        1.0,
+      ));
+    });
+
+    testWidgets('the labels never touch each other', (tester) async {
+      await tester.pumpWidget(
+        _wrap(
+          SizedBox(
+            width: 240,
+            child: GlidePill<String>(
+              selected: 'all',
+              items: const [
+                GlidePillItem(value: 'all', label: 'All'),
+                GlidePillItem(value: 'near', label: 'Near'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final all = _rectOf(tester, find.text('All'));
+      final near = _rectOf(tester, find.text('Near'));
+
+      // There is air between the two words — they used to stand right next
+      // to each other, which is what looked like an overlap.
+      expect(near.left - all.right, greaterThan(0));
+    });
+
+    testWidgets('the strip slides sideways when it does not fit', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _wrap(
+          SizedBox(
+            width: 60,
+            child: GlidePill<String>(
+              selected: 'all',
+              items: const [
+                GlidePillItem(value: 'all', label: 'All'),
+                GlidePillItem(value: 'near', label: 'Near'),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      // The entries keep their own width — they are not squeezed together,
+      // the whole strip slides instead.
+      final scroll = tester.widget<SingleChildScrollView>(
+        find.byType(SingleChildScrollView),
+      );
+      expect(scroll.scrollDirection, Axis.horizontal);
+
+      final all = _rectOf(tester, find.text('All'));
+      final near = _rectOf(tester, find.text('Near'));
+      expect(near.left - all.right, greaterThan(0));
+      expect(tester.takeException(), isNull);
     });
   });
 

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:stayserve/core/constants/enums.dart';
+import 'package:stayserve/core/motion/index.dart';
 import 'package:stayserve/core/theme/app_theme.dart';
 import 'package:stayserve/features/admin/presentation/providers/admin_providers.dart';
 import 'package:stayserve/features/admin/presentation/screens/admin_analytics_screen.dart';
@@ -345,6 +346,12 @@ List<Override> _overrides({List<JoinRequestModel>? requests}) {
   ];
 }
 
+/// The place and the size of a widget on the screen.
+Rect _rectOf(WidgetTester tester, Finder finder) {
+  final box = tester.renderObject<RenderBox>(finder);
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
 /// Renders one admin screen and returns the exception (if any).
 Future<Object?> _render(
   WidgetTester tester, {
@@ -469,6 +476,55 @@ void main() {
     expect(find.text('Room: room-1'), findsNothing);
     expect(find.text('Student: student-1'), findsNothing);
     expect(find.text('Owner: owner-1'), findsNothing);
+  });
+
+  group('the room filters of the admin', () {
+    testWidgets('stand below the title and do not touch each other', (
+      tester,
+    ) async {
+      final error = await _render(
+        tester,
+        path: '/admin/rooms',
+        screen: const AdminRoomsScreen(),
+        size: const Size(360, 640),
+      );
+      expect(error, isNull);
+
+      final title = _rectOf(tester, find.text('All Rooms'));
+      final pill = _rectOf(tester, find.byType(GlidePill<RoomStatus?>));
+
+      // The filters stand **below** the title of the screen — they used to
+      // sit right on it, which made them look as if they were lying on the
+      // title.
+      expect(pill.top, greaterThan(title.bottom));
+
+      // Every word stands in the middle of the strip and has air around
+      // it, so nothing overlaps anything else.
+      final labels = ['All', 'Available', 'Occupied', 'Inactive', 'Draft'];
+      final rects = <Rect>[
+        for (final label in labels)
+          _rectOf(
+            tester,
+            find.descendant(
+              of: find.byType(GlidePill<RoomStatus?>),
+              matching: find.text(label),
+            ),
+          ),
+      ];
+
+      for (final rect in rects) {
+        expect(rect.top, greaterThan(pill.top));
+        expect(rect.bottom, lessThan(pill.bottom));
+      }
+
+      for (var i = 1; i < rects.length; i++) {
+        expect(
+          rects[i].left,
+          greaterThanOrEqualTo(rects[i - 1].right),
+          reason: 'the filters must not overlap each other',
+        );
+      }
+    });
   });
 
   group('the admin navigation', () {
