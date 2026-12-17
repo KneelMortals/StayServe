@@ -79,8 +79,12 @@ class ButtonToProgress extends StatelessWidget {
     final enabled = onPressed != null && !loading;
     final foreground = foregroundColor ?? scheme.onPrimary;
 
+    // Without movement the button simply changes its content — the fade
+    // and the change of the width are skipped.
+    final allowed = motionAllowed(context);
+
     final content = AnimatedSwitcher(
-      duration: quickMotion,
+      duration: allowed ? quickMotion : Duration.zero,
       switchInCurve: softEase,
       switchOutCurve: Curves.easeIn,
       transitionBuilder: (child, animation) => FadeTransition(
@@ -136,7 +140,7 @@ class ButtonToProgress extends StatelessWidget {
       enabled: enabled,
       label: loading ? (loadingLabel ?? label) : label,
       child: AnimatedContainer(
-        duration: calmMotion,
+        duration: allowed ? calmMotion : Duration.zero,
         curve: softEase,
         width: loading ? (width ?? 56) : width,
         height: height,

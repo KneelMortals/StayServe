@@ -12,6 +12,21 @@ Widget _wrap(Widget child) {
   );
 }
 
+/// The same, but for a system which asks for **less movement**.
+///
+/// This is the "Remove animations" of Android and the "Reduce Motion" of
+/// iOS — the movements of the app have to disappear.
+Widget _wrapWithoutMotion(Widget child) {
+  return MaterialApp(
+    home: MediaQuery(
+      data: const MediaQueryData(disableAnimations: true),
+      child: Scaffold(
+        body: Center(child: child),
+      ),
+    ),
+  );
+}
+
 /// The opacity of the closest animated opacity above the given widget.
 double _opacityAbove(WidgetTester tester, Finder child) {
   final opacity = tester.widget<AnimatedOpacity>(
@@ -411,6 +426,60 @@ void main() {
 
       final settled = tester.widget<Transform>(transform.first);
       expect(settled.transform.entry(0, 2), closeTo(0, 0.001));
+    });
+  });
+
+  group('when the system asks for less movement', () {
+    testWidgets('the placeholder does not shimmer', (tester) async {
+      await tester.pumpWidget(
+        _wrapWithoutMotion(
+          const SkeletonHandoff(
+            loading: true,
+            child: SizedBox.shrink(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // A moving light always asks for another frame — without the
+      // movement the placeholder rests and the screen is still.
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets('the search field is there at once', (tester) async {
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithoutMotion(
+          SearchExpand(controller: controller),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byType(TextField), findsNothing);
+
+      await tester.tap(find.text('Search'));
+      await tester.pump();
+
+      // The field unfolds without a movement — one frame is enough.
+      expect(find.byType(TextField), findsOneWidget);
+    });
+
+    testWidgets('the button changes its content at once', (tester) async {
+      await tester.pumpWidget(
+        _wrapWithoutMotion(
+          ButtonToProgress(
+            label: 'Send',
+            loading: false,
+            onPressed: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('Send'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
     });
   });
 

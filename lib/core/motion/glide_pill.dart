@@ -57,6 +57,9 @@ class GlidePill<T> extends StatelessWidget {
     final index = items.indexWhere((item) => item.value == selected);
     final activeIndex = index < 0 ? 0 : index;
 
+    // Without movement the pill is already under the selected entry.
+    final allowed = motionAllowed(context);
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final itemWidth = constraints.maxWidth / items.length;
@@ -72,7 +75,7 @@ class GlidePill<T> extends StatelessWidget {
             children: [
               // The pill which glides to the selected entry.
               AnimatedPositioned(
-                duration: calmMotion,
+                duration: allowed ? calmMotion : Duration.zero,
                 curve: softEase,
                 left: activeIndex * itemWidth,
                 top: 0,

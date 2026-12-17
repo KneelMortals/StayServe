@@ -240,9 +240,12 @@ class _OriginMenuSurface extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
+    // Without movement the menu is simply there.
+    final allowed = motionAllowed(context);
+
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(begin: 0, end: 1),
-      duration: calmMotion,
+      duration: allowed ? calmMotion : Duration.zero,
       curve: softEase,
       builder: (context, t, child) => Opacity(
         opacity: t,

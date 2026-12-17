@@ -51,15 +51,30 @@ class _SkeletonHandoffState extends State<SkeletonHandoff>
       vsync: this,
       duration: const Duration(milliseconds: 1400),
     );
-    if (widget.loading) _shimmer.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncShimmer();
   }
 
   @override
   void didUpdateWidget(covariant SkeletonHandoff oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.loading == oldWidget.loading) return;
-    if (widget.loading) {
-      _shimmer.repeat();
+    _syncShimmer();
+  }
+
+  /// The light only moves while the content is loading — and only when the
+  /// system allows the movement.
+  ///
+  /// Without the movement the placeholder is a quiet grey block, which is
+  /// the same thing a screen reader and a user with a motion sensitivity
+  /// need.
+  void _syncShimmer() {
+    if (widget.loading && motionAllowed(context)) {
+      if (!_shimmer.isAnimating) _shimmer.repeat();
     } else {
       // The light rests as soon as the content is there.
       _shimmer.stop();
@@ -83,13 +98,16 @@ class _SkeletonHandoffState extends State<SkeletonHandoff>
           lines: widget.placeholderLines,
         );
 
+    // Without movement the two parts simply change their place.
+    final allowed = motionAllowed(context);
+
     return Stack(
       children: [
         // The placeholder fades out while the content fades in — the two
         // share the same place, so the layout never jumps.
         AnimatedOpacity(
           opacity: widget.loading ? 1 : 0,
-          duration: calmMotion,
+          duration: allowed ? calmMotion : Duration.zero,
           curve: softEase,
           child: IgnorePointer(
             ignoring: !widget.loading,
@@ -101,7 +119,7 @@ class _SkeletonHandoffState extends State<SkeletonHandoff>
         ),
         AnimatedOpacity(
           opacity: widget.loading ? 0 : 1,
-          duration: calmMotion,
+          duration: allowed ? calmMotion : Duration.zero,
           curve: softEase,
           child: IgnorePointer(
             ignoring: widget.loading,

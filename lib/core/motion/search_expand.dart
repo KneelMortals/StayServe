@@ -69,13 +69,22 @@ class _SearchExpandState extends State<SearchExpand>
 
   void _open() {
     if (_isOpen) return;
-    _expand.forward();
+    if (motionAllowed(context)) {
+      _expand.forward();
+    } else {
+      // Without movement the field is simply there.
+      _expand.value = 1;
+    }
     _focus.requestFocus();
   }
 
   void _close() {
     if (!_isOpen) return;
-    _expand.reverse();
+    if (motionAllowed(context)) {
+      _expand.reverse();
+    } else {
+      _expand.value = 0;
+    }
     _focus.unfocus();
     widget.controller.clear();
     widget.onChanged?.call('');
