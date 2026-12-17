@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -524,6 +525,105 @@ void main() {
           reason: 'the filters must not overlap each other',
         );
       }
+    });
+  });
+
+  group('the commission slider of the admin', () {
+    testWidgets('goes up to a hundred per cent', (tester) async {
+      final error = await _render(
+        tester,
+        path: '/admin/settings',
+        screen: const AdminSettingsScreen(),
+        size: const Size(400, 1200),
+      );
+      expect(error, isNull);
+
+      // The limit of 30 % is gone — the server accepts every value between
+      // 0 % and 100 %, so the admin may set whatever the platform charges.
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      expect(slider.max, 100);
+      expect(slider.divisions, 100);
+      expect(find.text('100% (Max)'), findsOneWidget);
+      expect(find.text('30% (Max)'), findsNothing);
+    });
+
+    testWidgets('takes the whole hundred when it is dragged to the end', (
+      tester,
+    ) async {
+      final error = await _render(
+        tester,
+        path: '/admin/settings',
+        screen: const AdminSettingsScreen(),
+        size: const Size(400, 1200),
+      );
+      expect(error, isNull);
+
+      await tester.ensureVisible(find.byType(Slider));
+      await tester.pump();
+
+      await tester.drag(find.byType(Slider), const Offset(600, 0));
+      await tester.pump();
+
+      // The slider shows the full hundred.
+      expect(find.text('100%'), findsWidgets);
+
+      // And the examples below it are calculated with the new value.
+      expect(
+        find.textContaining('Commission Examples (at 100%):'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('leans with the speed of the finger', (tester) async {
+      final error = await _render(
+        tester,
+        path: '/admin/settings',
+        screen: const AdminSettingsScreen(),
+        size: const Size(400, 1200),
+      );
+      expect(error, isNull);
+
+      await tester.ensureVisible(find.byType(Slider));
+      await tester.pump();
+
+      // The slider leans into the movement of the finger.
+      expect(find.byType(VelocityTilt), findsWidgets);
+
+      final transform = find.descendant(
+        of: find.byType(VelocityTilt),
+        matching: find.byType(Transform),
+      );
+      final centre = tester.getCenter(find.byType(Slider));
+
+      final gesture = await tester.createGesture(
+        kind: PointerDeviceKind.mouse,
+      );
+      await gesture.down(centre);
+      await gesture.moveTo(
+        centre + const Offset(30, 0),
+        timeStamp: const Duration(milliseconds: 20),
+      );
+      await gesture.moveTo(
+        centre + const Offset(90, 0),
+        timeStamp: const Duration(milliseconds: 40),
+      );
+      await gesture.moveTo(
+        centre + const Offset(120, 0),
+        timeStamp: const Duration(milliseconds: 60),
+      );
+      await tester.pump();
+
+      // The lean shows up in the third column of the matrix.
+      final tilted = tester.widget<Transform>(transform.first);
+      expect(tilted.transform.entry(0, 2), isNot(closeTo(0, 0.0001)));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      // And it settles back when the finger rests.
+      final settled = tester.widget<Transform>(transform.first);
+      expect(settled.transform.entry(0, 2), closeTo(0, 0.0001));
+      expect(tester.takeException(), isNull);
     });
   });
 

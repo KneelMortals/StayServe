@@ -519,48 +519,67 @@ class _CommissionSlider extends StatelessWidget {
 
   const _CommissionSlider({required this.value, required this.onChanged});
 
+  /// The biggest commission the admin may set.
+  ///
+  /// The server accepts every value between 0 % and 100 % — the limit of
+  /// 30 % was only in this slider, so the admin could never ask for more
+  /// than a third, whatever the platform actually charges.
+  static const double maxCommission = 100;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Text(
-                'Commission Percentage',
-                style: theme.textTheme.titleMedium,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+
+    // The slider may not lie outside of its own range — a value which is
+    // somehow bigger would throw.
+    final percent = value.clamp(0.0, maxCommission);
+
+    // The slider leans into the movement of the finger: the faster the
+    // admin drags, the stronger the lean. It settles back as soon as the
+    // finger rests.
+    return VelocityTilt(
+      maxTilt: 6,
+      factor: 0.012,
+      child: Column(
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Text(
+                  'Commission Percentage',
+                  style: theme.textTheme.titleMedium,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            Text(
-              '${value.toInt()}%',
-              style: theme.textTheme.headlineSmall?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w700,
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                '${percent.toInt()}%',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-          ],
-        ),
-        Slider(
-          value: value,
-          min: 0,
-          max: 30,
-          divisions: 30,
-          label: '${value.toInt()}%',
-          onChanged: onChanged,
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('0%', style: theme.textTheme.bodySmall),
-            Text('30% (Max)', style: theme.textTheme.bodySmall),
-          ],
-        ),
-      ],
+            ],
+          ),
+          Slider(
+            value: percent,
+            min: 0,
+            max: maxCommission,
+            divisions: maxCommission.toInt(),
+            label: '${percent.toInt()}%',
+            onChanged: onChanged,
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('0%', style: theme.textTheme.bodySmall),
+              Text('100% (Max)', style: theme.textTheme.bodySmall),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
