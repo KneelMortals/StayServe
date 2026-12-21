@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/index.dart';
+import '../../../../firebase/settings/platform_settings.dart';
 import '../../../../models/user_model.dart';
 import '../../../../features/auth/presentation/providers/auth_provider.dart';
 
@@ -13,6 +14,15 @@ class OwnerProfileScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(authSessionProvider).valueOrNull;
     final profile = session?.profile;
+
+    // The admin sets the platform commission in Admin -> Settings (0-100 %).
+    // The profile screen has to show the live value, not the 30 % fallback
+    // constant, otherwise an owner is told the wrong fee after the admin
+    // changes it.
+    final feePercentage =
+        (ref.watch(platformSettingsProvider).valueOrNull ??
+                PlatformSettings.fallback)
+            .feePercentage;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profile')),
@@ -57,8 +67,8 @@ class OwnerProfileScreen extends ConsumerWidget {
               icon: Icons.account_balance_outlined,
               title: 'Platform fee',
               subtitle:
-                  '${AppConstants.platformFeePercentage.toStringAsFixed(0)}% — paid once, on the first payment',
-              onTap: () => _showPlatformFee(context),
+                  '${feePercentage.toStringAsFixed(0)}% — paid once, on the first payment',
+              onTap: () => _showPlatformFee(context, feePercentage),
             ),
           ]),
           _buildSection(context, 'Settings', [
@@ -201,7 +211,7 @@ class OwnerProfileScreen extends ConsumerWidget {
   /// StayServe UPI, and it is charged **once** — on the first payment of a
   /// booking. Every later payment goes straight from the student to the
   /// owner.
-  void _showPlatformFee(BuildContext context) {
+  void _showPlatformFee(BuildContext context, double feePercentage) {
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -213,7 +223,7 @@ class OwnerProfileScreen extends ConsumerWidget {
             children: [
               Text(
                 'StayServe charges a '
-                '${AppConstants.platformFeePercentage.toStringAsFixed(0)}% '
+                '${feePercentage.toStringAsFixed(0)}% '
                 'platform fee. It is taken **once** — on the first payment of '
                 'a booking. From the second payment on, the rent is settled '
                 'directly between you and the student.',
