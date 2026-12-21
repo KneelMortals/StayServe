@@ -50,58 +50,17 @@ The custom domain is attached to **Hosting** and **not** to App Hosting (see
 below). Its DNS records are still missing — the owner has to add them at the
 registrar, see section 9.
 
-#### The two unused App Hosting backends
+#### The legacy App Hosting backends were deleted
 
-The Firebase project contains **two Cloud App Hosting backends**:
+The project does not use Cloud App Hosting. The two backends which were
+once created by accident (`stayserve` in `asia-southeast1` and
+`myfirstapp-us` in `us-central1`) had their automatic rollouts switched
+off and were then **deleted**, together with the Cloud Run services and
+domains behind them. `firebase apphosting:backends:list --project
+myfirstapp-fa30f52b` now returns an empty table, so no *App Hosting -
+Rollout* check can appear on a push any more. Firebase Hosting is the only
+serving target of the web app.
 
-| The backend | The location | The URL | The automatic rollouts |
-|---|---|---|---|
-| `stayserve` | `asia-southeast1` | `https://stayserve--myfirstapp-fa30f52b.asia-southeast1.hosted.app` | **disabled** (`rolloutPolicy.disabled = true`) |
-| `myfirstapp-us` | `us-central1` | `https://myfirstapp-us--myfirstapp-fa30f52b.us-central1.hosted.app` | **disabled** (`rolloutPolicy.disabled = true`) |
-
-Neither of them is used by the project:
-
-* the repository contains no `apphosting.yaml` and no Flutter web adapter
-  for them — the backends were created with the default root directory,
-* the container of a backend never listens on `PORT=8080`, because the
-  root of the repository has no `index.js` and no `start` script,
-* every build which was rolled out to them failed at the rollout step
-  (the build itself was green), and the backends answer **404**,
-* the production traffic goes to Firebase Hosting, not to one of them.
-
-Every push to `main` therefore produced a red **App Hosting - Rollout**
-check for each of the two backends, although the two GitHub Actions jobs
-(`verify` and `ios`) were green. The automatic rollouts of both backends
-are switched off now, so the checks do not run any more. The backends
-themselves are kept — nothing was deleted, and the rollouts can be
-switched on again at any time:
-
-```bash
-# the state of the backends
-firebase apphosting:backends:list --project myfirstapp-fa30f52b
-```
-
-The automatic rollouts are switched on again in the Firebase console under
-*App Hosting → <backend> → Rollouts*, or with the REST API of App Hosting:
-
-```bash
-curl -X PATCH \
-  -H "Authorization: Bearer $(firebase login:ci --print-auth-token)" \
-  -H "Content-Type: application/json" \
-  "https://firebaseapphosting.googleapis.com/v1beta/projects/myfirstapp-fa30f52b/locations/us-central1/backends/myfirstapp-us/traffic?updateMask=rolloutPolicy" \
-  -d '{"rolloutPolicy": {"codebaseBranch": "main", "disabled": false}}'
-```
-
-If a backend is not wanted at all, it can be removed — that also deletes
-the Cloud Run service behind it and disables its domains:
-
-```bash
-firebase apphosting:backends:delete myfirstapp-us --project myfirstapp-fa30f52b
-firebase apphosting:backends:delete stayserve --project myfirstapp-fa30f52b
-```
-
-> **Do not switch the rollouts on before the backend has an `apphosting.yaml`.**
-> Without one the container has no entry point and every rollout fails again.
 ---
 
 ## 3. Cloud Functions
@@ -1089,16 +1048,16 @@ holds nothing else:
 ```bash
 cd build/app/outputs/flutter-apk
 rm -f ./*.sha1
-mv app-arm64-v8a-release.apk StayServe-1.0.0-arm64-v8a.apk
-mv app-armeabi-v7a-release.apk StayServe-1.0.0-armeabi-v7a.apk
-mv app-x86_64-release.apk StayServe-1.0.0-x86_64.apk
+mv app-arm64-v8a-release.apk StayServe-1.0.1-arm64-v8a.apk
+mv app-armeabi-v7a-release.apk StayServe-1.0.1-armeabi-v7a.apk
+mv app-x86_64-release.apk StayServe-1.0.1-x86_64.apk
 ```
 
 | File | Size | For |
 |---|---|---|
-| `StayServe-1.0.0-arm64-v8a.apk` | 27.3 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
-| `StayServe-1.0.0-armeabi-v7a.apk` | 25.6 MB | old phones (before ~2017) |
-| `StayServe-1.0.0-x86_64.apk` | 28.7 MB | only the Android emulator on a computer with an Intel/AMD processor |
+| `StayServe-1.0.1-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
+| `StayServe-1.0.1-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
+| `StayServe-1.0.1-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
 
 Every one of them is below the limit of **40 MB per device**. A **universal**
 APK (one file for every processor) would be about 70 MB — it carries the
@@ -1109,7 +1068,7 @@ runs only its own part, so the space it takes on the phone is the same.
 phone: it is the file for Google Play (the Play Console splits it into the
 right file for every phone itself).
 
-The package name is `com.stayserve.stayserve`, the version is `1.0.0+1`, and
+The package name is `com.stayserve.stayserve`, the version is `1.0.1+2`, and
 the name on the home screen is **StayServe**.
 
 A phone which already has an earlier build of StayServe accepts the new file
@@ -2045,7 +2004,7 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
    `firebase-tools` still asks for `^7.5.21`; the API which `firebase-tools`
    uses (`tar.create`) is unchanged in 8.x.
 7. **Some end-to-end paths still depend on external services.** The local
-   suite contains 311 Dart/widget tests, 461 backend callable
+   suite contains 671 Dart/widget tests (2026-12-21), 461 backend callable
    state-machine/security checks, 170 Firestore-rules assertions and 30
    Storage-rules assertions. The private-location operator CLI has its own
    regression suite. Against production, the deployed-rules check reports 46
@@ -2090,7 +2049,7 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
     legacy-shaped profile would still need the documented backfill or the
     temporary legacy window, but there is no remaining production profile in
     that state.
-13. **The new Firestore rules and all 43 Cloud Functions are deployed.** The
+13. **The new Firestore rules and the Cloud Functions are deployed.** The
     deployed Firestore and Storage rules match the tested local files, every
     function is `ACTIVE` on Node.js 22, and the complete private-location
     verification reports `publicExactRemaining = 0`. The `onRoomCreated`
@@ -2141,19 +2100,19 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
     requires a selected Development Team"*. The CI is **not** affected — it
     builds with `--no-codesign`, and the simulator build needs no team
     either. The team can only be chosen with an Apple account; see §6.2.
-19. **The two Cloud App Hosting backends are not used.** The backends
+19. **The two Cloud App Hosting backends are gone.** The backends
     `stayserve` (asia-southeast1) and `myfirstapp-us` (us-central1) were
-    created by accident for this repository, they have no
-    `apphosting.yaml` and no entry point, and every rollout to them
-    failed. Their automatic rollouts are switched **off**, so the red
-    *App Hosting - Rollout* checks do not run any more. The backends
-    themselves are kept and can be deleted with one command each — see
-    §2.1.
-20. **The Xcode build prints 22 warnings of three Firebase plugins.** They
-    are deprecations inside `firebase_auth`, `cloud_firestore` and
-    `cloud_functions` (all three are already on their newest release on
-    pub.dev) and they cannot be fixed in this repository. They do not fail
-    the build and the CI does not show them. The details are in §7.11.
+    created by accident for this repository, had no `apphosting.yaml` and
+    no entry point, and every rollout to them failed. Their automatic
+    rollouts were switched off and both backends were deleted, so no
+    *App Hosting - Rollout* check can appear on a push any more. See §2.1.
+20. **The plugin deprecation warnings are hidden by the quiet-build
+    xcconfig.** `firebase_auth`, `cloud_firestore` and `cloud_functions`
+    (on their pinned release train) still contain 22 deprecated-API
+    warnings that cannot be fixed in this repository. They do not fail the
+    build, and `ios/Flutter/XcodeWarnings.xcconfig` — registered globally
+    by `tools/enable_quiet_xcode_builds.sh` (Xcode has to be restarted
+    once) — keeps them out of the build log. The details are in §7.11.
 
 ---
 

@@ -1,6 +1,6 @@
 class AppConstants {
   static const String appName = 'StayServe';
-  static const String appVersion = '1.0.0';
+  static const String appVersion = '1.0.1';
 
   // ---------------------------------------------------------------------------
   // Payments
@@ -43,8 +43,6 @@ class AppConstants {
 
   static const Duration debounceDuration = Duration(milliseconds: 300);
   static const Duration animationDuration = Duration(milliseconds: 250);
-
-  static const String firebaseConfigFile = 'firebase_options.dart';
 
   static const List<String> indianStates = [
     'Andhra Pradesh',
