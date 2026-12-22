@@ -287,6 +287,15 @@ crashing or locking users out. If `update_url_android` or `update_url_ios`
 is empty, the app shows a message naming the right store and does **not**
 open the other platform's link.
 
+**Active production setting (2026-12-22):** `min_app_version=1.0.3`,
+`latest_version=1.0.3`, `force_update=true`,
+`update_url_android=https://github.com/KneelMortals/StayServe/releases/latest`
+(the GitHub release page — switch it to the Play Store URL once that listing
+exists), `update_url_ios` empty until an iOS build is distributed, and
+`MIN_APP_VERSION=1.0.3` in `functions/.env`. The 1.0.3 client passes both
+gates; 1.0.2 clients get the forced-update dialog and their callables are
+rejected with `failed-precondition`.
+
 **Turn a forced update on (client-side gate):**
 
 1. Publish the new release first — users must have somewhere to download it.

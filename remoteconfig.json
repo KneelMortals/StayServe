@@ -3,17 +3,17 @@
   "parameters": {
     "min_app_version": {
       "defaultValue": {
-        "value": "1.0.0"
+        "value": "1.0.3"
       }
     },
     "latest_version": {
       "defaultValue": {
-        "value": "1.0.0"
+        "value": "1.0.3"
       }
     },
     "force_update": {
       "defaultValue": {
-        "value": "false"
+        "value": "true"
       }
     },
     "update_message": {
@@ -23,7 +23,7 @@
     },
     "update_url_android": {
       "defaultValue": {
-        "value": ""
+        "value": "https://github.com/KneelMortals/StayServe/releases/latest"
       }
     },
     "update_url_ios": {
