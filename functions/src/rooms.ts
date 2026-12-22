@@ -1925,6 +1925,24 @@ async function executeRoomDeletionOperation(
     .doc(operation.roomId);
 
   try {
+    // The direct callable path must re-verify the caller's live authority
+    // after the marker transaction commits. A demotion or deactivation which
+    // lands between the marker and the cleanup would otherwise let a caller
+    // who lost their authority finish deleting the listing. Resumed jobs
+    // (restoreOnFailure=false) rely on the server-owned marker instead, so a
+    // deleted or demoted caller cannot strand a durable cleanup job.
+    if (restoreOnFailure && operation.requestedBy) {
+      const callerSnapshot = await db
+        .collection('users')
+        .doc(operation.requestedBy)
+        .get();
+      assertRoomDeletionActorAuthority(
+        callerSnapshot,
+        operation.requestedBy,
+        operation.ownerId,
+      );
+    }
+
     const roomSnapshot = await roomRef.get();
     if (!roomSnapshot.exists) {
       // The final transaction removes the deletion job together with the

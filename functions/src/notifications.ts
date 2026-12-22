@@ -105,12 +105,14 @@ export async function notify(
 
   const notificationRef = db.collection('notifications').doc();
   let written = false;
+  let profileSnapshot: firestore.DocumentSnapshot | undefined;
   try {
     written = await db.runTransaction(async (transaction) => {
-      const profileSnapshot = await transaction.get(
+      const snapshot = await transaction.get(
         db.collection('users').doc(userId),
       );
-      if (!notificationRecipientAllows(profileSnapshot, type)) return false;
+      profileSnapshot = snapshot;
+      if (!notificationRecipientAllows(snapshot, type)) return false;
 
       transaction.set(
         notificationRef,
@@ -131,7 +133,17 @@ export async function notify(
   // type, it only holds the **payload** of the notification (`requestId`,
   // `roomId`, …). Every push message therefore said `general`, and the app
   // could not tell which screen the notification belonged to.
-  await pushToDevice(userId, title, body, { ...data, type: String(type) });
+  //
+  // The profile snapshot which fenced the in-app write in the same
+  // transaction already carries the device token and the live state. Reusing
+  // it avoids a second profile read on every notification.
+  await pushToDevice(
+    userId,
+    title,
+    body,
+    { ...data, type: String(type) },
+    profileSnapshot ? { profileSnapshot } : {},
+  );
   return true;
 }
 
@@ -157,10 +169,18 @@ export async function pushToDevice(
      * message transaction but before FCM is called.
      */
     sourceAuthorUid?: string;
+    /**
+     * A profile snapshot which was just read inside the same notification
+     * transaction. When supplied, the recipient checks use it instead of
+     * reading the profile a second time.
+     */
+    profileSnapshot?: firestore.DocumentSnapshot;
   } = {},
 ): Promise<boolean> {
   try {
-    const snapshot = await db.collection('users').doc(userId).get();
+    const snapshot =
+      options.profileSnapshot ??
+      (await db.collection('users').doc(userId).get());
     if (!snapshot.exists) return false;
 
     // Do not push a notification which was queued before the recipient's

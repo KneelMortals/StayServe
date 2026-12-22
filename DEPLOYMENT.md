@@ -1048,16 +1048,16 @@ holds nothing else:
 ```bash
 cd build/app/outputs/flutter-apk
 rm -f ./*.sha1
-mv app-arm64-v8a-release.apk StayServe-1.0.1-arm64-v8a.apk
-mv app-armeabi-v7a-release.apk StayServe-1.0.1-armeabi-v7a.apk
-mv app-x86_64-release.apk StayServe-1.0.1-x86_64.apk
+mv app-arm64-v8a-release.apk StayServe-1.0.2-arm64-v8a.apk
+mv app-armeabi-v7a-release.apk StayServe-1.0.2-armeabi-v7a.apk
+mv app-x86_64-release.apk StayServe-1.0.2-x86_64.apk
 ```
 
 | File | Size | For |
 |---|---|---|
-| `StayServe-1.0.1-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
-| `StayServe-1.0.1-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
-| `StayServe-1.0.1-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
+| `StayServe-1.0.2-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
+| `StayServe-1.0.2-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
+| `StayServe-1.0.2-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
 
 Every one of them is below the limit of **40 MB per device**. A **universal**
 APK (one file for every processor) would be about 70 MB — it carries the
@@ -1068,7 +1068,7 @@ runs only its own part, so the space it takes on the phone is the same.
 phone: it is the file for Google Play (the Play Console splits it into the
 right file for every phone itself).
 
-The package name is `com.stayserve.stayserve`, the version is `1.0.1+2`, and
+The package name is `com.stayserve.stayserve`, the version is `1.0.2+3`, and
 the name on the home screen is **StayServe**.
 
 A phone which already has an earlier build of StayServe accepts the new file

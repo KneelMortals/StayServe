@@ -119,26 +119,40 @@ class _ConversationTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final detailsAsync = ref.watch(
-      conversationInteractionDetailsProvider((
-        conversationId: conversation.conversationId,
-        roomId: conversation.roomId,
-        requestId: null,
-      )),
-    );
-    final details = detailsAsync.valueOrNull;
-    final name = details?.peerName.isNotEmpty == true
-        ? details!.peerName
-        : conversation.getParticipantName(peerId).isNotEmpty
-        ? conversation.getParticipantName(peerId)
+    final storedName = conversation.getParticipantName(peerId).trim();
+    final isAdminPeer =
+        conversation.isAdminSupport && conversation.adminId == peerId;
+
+    // The conversation document already carries the server-resolved names
+    // for every current conversation. Calling the interaction-details
+    // callable once per tile made opening Messages wait for one backend
+    // verification round-trip per row. The callable is now only used as a
+    // fallback for legacy support threads which do not have a stored name yet.
+    final needsDetails = storedName.isEmpty && !isAdminPeer;
+    final details = needsDetails
+        ? ref
+              .watch(
+                conversationInteractionDetailsProvider((
+                  conversationId: conversation.conversationId,
+                  roomId: conversation.roomId,
+                  requestId: null,
+                )),
+              )
+              .valueOrNull
+        : null;
+    final resolvedPeerName = details?.peerName.trim() ?? '';
+    final name = storedName.isNotEmpty
+        ? storedName
+        : isAdminPeer
+        ? 'StayServe Admin'
+        : resolvedPeerName.isNotEmpty
+        ? resolvedPeerName
         : peerId.isNotEmpty
         ? peerId
         : 'Loading participant…';
-    final roomTitle = details?.roomTitle.isNotEmpty == true
-        ? details!.roomTitle
-        : conversation.roomTitle;
-    final isAdminPeer =
-        conversation.isAdminSupport && conversation.adminId == peerId;
+    final roomTitle = conversation.roomTitle.trim().isNotEmpty
+        ? conversation.roomTitle
+        : details?.roomTitle ?? '';
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.sm),

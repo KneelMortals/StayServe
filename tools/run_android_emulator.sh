@@ -68,7 +68,12 @@ SERIAL="$("$ADB" devices | awk '$2 == "device" && $1 ~ /^emulator-/ { print $1; 
 
 if [ -z "$SERIAL" ]; then
   log "no running emulator — $AVD is started"
+  # The DNS servers are passed explicitly: the slirp resolver of the
+  # emulator forwards to the first resolver of the host, and when that one is
+  # an IPv6 address of the local network it intermittently answers nothing —
+  # the app then fails to resolve identitytoolkit.googleapis.com.
   nohup "$EMULATOR" -avd "$AVD" -no-snapshot-load -no-boot-anim \
+    -dns-server 8.8.8.8,1.1.1.1 \
     > "$ROOT/build/android_emulator_boot.log" 2>&1 &
 
   # The emulator registers itself at the ADB server with a key. When the

@@ -21,6 +21,22 @@ class OwnerRequestsScreen extends ConsumerStatefulWidget {
 
 class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
   String? _busyRequestId;
+  String? _busyAction;
+
+  void _beginBusy(String requestId, String action) {
+    setState(() {
+      _busyRequestId = requestId;
+      _busyAction = action;
+    });
+  }
+
+  void _endBusy() {
+    if (!mounted) return;
+    setState(() {
+      _busyRequestId = null;
+      _busyAction = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -126,6 +142,9 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
             child: _JoinRequestCard(
               request: request,
               isBusy: _busyRequestId == request.requestId,
+              busyAction: _busyRequestId == request.requestId
+                  ? _busyAction
+                  : null,
               onConfirm: () => _confirmRequest(request),
               onReject: () => _rejectRequest(request),
               onCancel: () => _cancelRequest(request),
@@ -142,7 +161,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
   }
 
   Future<void> _confirmRequest(JoinRequestModel request) async {
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'approve');
     try {
       await ref.read(ownerRepositoryProvider).confirmRequest(request.requestId);
       if (!mounted) return;
@@ -154,7 +173,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -165,7 +184,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
     );
     if (reason == null || !mounted) return;
 
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'reject');
     try {
       await ref
           .read(ownerRepositoryProvider)
@@ -176,13 +195,13 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
   /// Opens the verified conversation for this student and listing.
   Future<void> _openChat(JoinRequestModel request) async {
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'message');
     try {
       final opened = await ref
           .read(conversationRepositoryProvider)
@@ -206,7 +225,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -243,7 +262,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
     );
     if (shouldChange != true || !mounted) return;
 
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'block');
     try {
       final repository = ref.read(conversationRepositoryProvider);
       if (blockedByMe) {
@@ -275,7 +294,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -300,7 +319,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
     );
     if (reason == null || !mounted) return;
 
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'cancel');
     try {
       await ref
           .read(ownerRepositoryProvider)
@@ -311,7 +330,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -322,7 +341,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
   /// own. Once it has been paid, every later payment goes straight from
   /// the student to the owner.
   Future<void> _payPlatformFee(JoinRequestModel request) async {
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'pay');
     try {
       final submitted = await showPlatformFeeSheet(
         context,
@@ -341,7 +360,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 }
@@ -349,6 +368,7 @@ class _OwnerRequestsScreenState extends ConsumerState<OwnerRequestsScreen> {
 class _JoinRequestCard extends ConsumerWidget {
   final JoinRequestModel request;
   final bool isBusy;
+  final String? busyAction;
   final VoidCallback onConfirm;
   final VoidCallback onReject;
   final VoidCallback onCancel;
@@ -360,6 +380,7 @@ class _JoinRequestCard extends ConsumerWidget {
   const _JoinRequestCard({
     required this.request,
     required this.isBusy,
+    this.busyAction,
     required this.onConfirm,
     required this.onReject,
     required this.onCancel,
@@ -439,7 +460,10 @@ class _JoinRequestCard extends ConsumerWidget {
                   vertical: AppSpacing.xs,
                 ),
                 decoration: BoxDecoration(
-                  color: statusColors(context, joinRequestTone(request.status)).container,
+                  color: statusColors(
+                    context,
+                    joinRequestTone(request.status),
+                  ).container,
                   borderRadius: BorderRadius.circular(AppBorderRadius.full),
                 ),
                 child: Text(
@@ -523,6 +547,7 @@ class _JoinRequestCard extends ConsumerWidget {
                 'Message student',
                 isBusy || progressionBlocked ? null : onMessage,
                 ButtonType.secondary,
+                action: 'message',
               ),
               if (blockedByMe)
                 _actionButton(
@@ -531,6 +556,7 @@ class _JoinRequestCard extends ConsumerWidget {
                       ? null
                       : () => onToggleBlock(studentName, true),
                   ButtonType.primary,
+                  action: 'block',
                 )
               else if (!blockedMe)
                 _actionButton(
@@ -539,17 +565,20 @@ class _JoinRequestCard extends ConsumerWidget {
                       ? null
                       : () => onToggleBlock(studentName, false),
                   ButtonType.danger,
+                  action: 'block',
                 ),
               if (isPending) ...[
                 _actionButton(
                   'Decline',
                   isBusy ? null : onReject,
                   ButtonType.danger,
+                  action: 'reject',
                 ),
                 _actionButton(
                   'Approve',
                   isBusy || progressionBlocked ? null : onConfirm,
                   ButtonType.primary,
+                  action: 'approve',
                 ),
               ],
               if (_canPayFee) ...[
@@ -557,6 +586,7 @@ class _JoinRequestCard extends ConsumerWidget {
                   'Pay platform fee',
                   isBusy || progressionBlocked ? null : onPayFee,
                   ButtonType.primary,
+                  action: 'pay',
                 ),
               ] else if (_canShowFeeDetails) ...[
                 // The student settles the fee for this booking — the owner
@@ -566,6 +596,7 @@ class _JoinRequestCard extends ConsumerWidget {
                   'Payment details',
                   isBusy || progressionBlocked ? null : onPayFee,
                   ButtonType.secondary,
+                  action: 'pay',
                 ),
               ],
             ],
@@ -759,12 +790,21 @@ class _JoinRequestCard extends ConsumerWidget {
   }
 
   /// One button of the action row.
-  Widget _actionButton(String label, VoidCallback? onPressed, ButtonType type) {
+  ///
+  /// The pressed action shows its progress ring while the backend verifies
+  /// the transition, so an approval or decline never looks stuck.
+  Widget _actionButton(
+    String label,
+    VoidCallback? onPressed,
+    ButtonType type, {
+    String? action,
+  }) {
     return SizedBox(
       width: 150,
       child: AppButton(
         label: label,
         onPressed: onPressed,
+        isLoading: isBusy && action != null && busyAction == action,
         isFullWidth: true,
         type: type,
       ),

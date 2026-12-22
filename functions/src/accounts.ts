@@ -6,6 +6,7 @@ import {
   liveVerifiedPhoneFor,
   revokeStaleVerifiedPhone,
 } from './phoneVerification';
+import { claimedVerifiedPhone } from './verifiedPhone';
 
 // Creates the default Firebase app before this module opens Firestore —
 // see the comment in `./firebase.ts`.
@@ -31,7 +32,10 @@ const db = firestore.getFirestore();
  * sensitive callable reads the live user record before it grants tenant
  * access. A failed lookup fails closed.
  */
-export async function assertLiveVerifiedPhone(uid: string): Promise<void> {
+export async function assertLiveVerifiedPhone(
+  uid: string,
+  cachedProfile?: firestore.DocumentSnapshot,
+): Promise<void> {
   if (!uid) {
     throw new functions.https.HttpsError(
       'permission-denied',
@@ -54,7 +58,13 @@ export async function assertLiveVerifiedPhone(uid: string): Promise<void> {
   }
 
   const phone = String(user.phoneNumber || '').trim();
-  const verifiedPhone = await liveVerifiedPhoneFor(user);
+  // A signed claim which already matches the live Auth phone is the same
+  // proof the durable document would provide. Reading the proof document
+  // only when the claim is absent saves one Firestore round-trip on every
+  // sensitive callable without weakening the check: both facts are bound to
+  // the live phone read above.
+  const verifiedPhone =
+    claimedVerifiedPhone(user) || (await liveVerifiedPhoneFor(user));
   if (!verifiedPhone) {
     // Revoke a stale cached grant as soon as the live Auth lookup proves that
     // the phone provider was unlinked or replaced. The write is best-effort
@@ -70,8 +80,10 @@ export async function assertLiveVerifiedPhone(uid: string): Promise<void> {
   // Firebase Auth is authoritative. The Firestore flag is only a cache which
   // lets Firestore/Storage rules evaluate the service gate. Backfill it here
   // so a legitimate legacy profile which predates `phoneVerified` is not
-  // locked out after its live phone has been confirmed.
-  await cacheLivePhoneState(uid, verifiedPhone, true);
+  // locked out after its live phone has been confirmed. Callers which have
+  // just read the profile pass that snapshot so the cache comparison does not
+  // cost a second Firestore read.
+  await cacheLivePhoneState(uid, verifiedPhone, true, cachedProfile);
 }
 
 /**
@@ -85,29 +97,32 @@ async function cacheLivePhoneState(
   uid: string,
   phone: string | null,
   phoneVerified: boolean,
+  cachedProfile?: firestore.DocumentSnapshot,
 ): Promise<void> {
   try {
     const userRef = db.collection('users').doc(uid);
-    await db.runTransaction(async (transaction) => {
-      const snapshot = await transaction.get(userRef);
-      if (!snapshot.exists) return;
+    // The cache is only a projection of the authoritative live Auth record.
+    // A plain read followed by a conditional merge write avoids paying for a
+    // transaction commit on every callable when the cache is already
+    // current, and a lost concurrent write is repaired by the next check.
+    const snapshot = cachedProfile ?? (await userRef.get());
+    if (!snapshot.exists) return;
 
-      const currentPhone = String(snapshot.get('phone') || '').trim();
-      const currentVerified = snapshot.get('phoneVerified') === true;
-      if (currentPhone === (phone || '') && currentVerified === phoneVerified) {
-        return;
-      }
+    const currentPhone = String(snapshot.get('phone') || '').trim();
+    const currentVerified = snapshot.get('phoneVerified') === true;
+    if (currentPhone === (phone || '') && currentVerified === phoneVerified) {
+      return;
+    }
 
-      const update: Record<string, unknown> = {
-        phone: phone || null,
-        phoneVerified,
-        updatedAt: firestore.FieldValue.serverTimestamp(),
-      };
-      if (phoneVerified && (!currentVerified || currentPhone !== phone)) {
-        update.phoneVerifiedAt = firestore.FieldValue.serverTimestamp();
-      }
-      transaction.set(userRef, update, { merge: true });
-    });
+    const update: Record<string, unknown> = {
+      phone: phone || null,
+      phoneVerified,
+      updatedAt: firestore.FieldValue.serverTimestamp(),
+    };
+    if (phoneVerified && (!currentVerified || currentPhone !== phone)) {
+      update.phoneVerifiedAt = firestore.FieldValue.serverTimestamp();
+    }
+    await userRef.set(update, { merge: true });
   } catch (error) {
     console.error('Could not refresh the cached live phone state:', error);
   }
@@ -232,7 +247,7 @@ export async function assertActiveAccount(uid: string): Promise<void> {
   }
 
   if (role === 'student' || role === 'owner') {
-    await assertLiveVerifiedPhone(uid);
+    await assertLiveVerifiedPhone(uid, snapshot);
     return;
   }
 

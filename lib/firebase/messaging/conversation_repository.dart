@@ -530,6 +530,14 @@ class ConversationRepository {
         return;
       }
 
+      // The preliminary snapshot already proves that the caller's counter is
+      // zero for most opens (for example re-opening a chat which was read
+      // before). In that case the transaction would be a pure no-op read.
+      final preliminaryUnread = preliminaryData?['unreadCount'];
+      if (preliminaryUnread is! Map) return;
+      final currentUnread = preliminaryUnread[uid];
+      if (currentUnread is! num || currentUnread.toInt() == 0) return;
+
       await _firestore.runTransaction((transaction) async {
         final snapshot = await transaction.get(ref);
         if (!snapshot.exists) return;

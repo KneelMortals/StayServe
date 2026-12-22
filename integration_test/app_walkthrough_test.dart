@@ -2,8 +2,11 @@
 //
 // It is used by `tools/run_ios_simulator.sh` and `tools/run_android_emulator.sh`
 // to check the app on the device: the app has to start, get past the
-// location gate, sign in and open the shared screens (Messages, Help &
-// Support, the profile).
+// location gate, sign in and visit the pages of the role — Home, Search,
+// Saved, Joined rooms, Requests and Profile for a student; Dashboard, My
+// Rooms, Create Room, Requests, Invoices and Profile for an owner; every
+// drawer destination for an administrator — together with the shared
+// Messages, Notifications and Help & Support screens.
 //
 // The credentials come from the command line:
 //
@@ -23,6 +26,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'package:stayserve/core/widgets/room_card.dart';
 import 'package:stayserve/main.dart' as app;
 
 /// The e-mail address of the disposable account.
@@ -99,13 +103,19 @@ void main() {
     );
 
     if (testRole == 'admin') {
-      // The administrator has no profile and no Help & Support — only the
-      // inbox of the messages and the navigation of the admin area.
+      // The administrator has no profile and no Help & Support — every page
+      // of the admin area lives in the navigation drawer.
       await _checkTheAdminArea(tester);
     } else {
+      if (testRole == 'owner') {
+        await _checkTheOwnerArea(tester);
+      } else {
+        await _checkTheStudentArea(tester);
+      }
       await _openTheMessages(tester);
       await _openTheProfile(tester);
       await _checkTheProfile(tester);
+      await _openTheNotifications(tester);
       await _openTheSupport(tester);
     }
 
@@ -186,31 +196,302 @@ Future<void> _dismissKeyboard(WidgetTester tester) async {
   await _pumpFor(tester, const Duration(seconds: 1));
 }
 
-/// Checks the area of the administrator.
+/// The title of the app bar of the current screen.
 ///
-/// The navigation lives in a drawer on a phone, and the inbox of the
-/// messages has to be reachable from there.
-Future<void> _checkTheAdminArea(WidgetTester tester) async {
+/// The bottom navigation repeats the labels of the tabs, so the title has to
+/// be searched inside the app bar only.
+Finder _appBarTitle(String title) =>
+    find.descendant(of: find.byType(AppBar), matching: find.text(title));
+
+/// Opens one destination of the admin navigation drawer and checks that the
+/// screen with the expected title opened.
+Future<void> _openAdminDestination(
+  WidgetTester tester,
+  String label,
+  String title,
+) async {
   final menu = find.byTooltip('Open navigation menu');
   if (!_has(menu)) {
     fail('The admin area has no navigation menu.');
   }
   await tester.tap(menu.first);
-  await _pumpFor(tester, const Duration(seconds: 5));
+  await _pumpFor(tester, const Duration(seconds: 2));
 
-  final destination = find.widgetWithText(
-    NavigationDrawerDestination,
-    'Messages',
-  );
+  final destination = find.widgetWithText(NavigationDrawerDestination, label);
   if (!_has(destination)) {
-    fail('The navigation of the administrator has no Messages entry.');
+    fail('The navigation of the administrator has no $label entry.');
   }
+  // The drawer has ten entries — the lower ones are below the fold on a
+  // phone and have to be scrolled into view before they can be tapped.
+  await _scrollTo(tester, destination);
   await tester.tap(destination.first);
-  await _pumpFor(tester, const Duration(seconds: 10));
+  await _waitFor(
+    tester,
+    _appBarTitle(title),
+    timeout: const Duration(seconds: 30),
+    what: 'the "$label" screen of the administrator',
+  );
+  // Gives the screen the time to run its first Firestore / callable load so
+  // a broken query or an unhandled error shows up during the walkthrough.
+  await _pumpFor(tester, const Duration(seconds: 4));
+}
 
-  if (!_has(find.text('Messages'))) {
-    fail('The inbox of the administrator did not open.');
+/// Checks the area of the administrator.
+///
+/// The navigation lives in a drawer on a phone. Every destination of the
+/// drawer is opened in turn — including the inbox of the messages.
+Future<void> _checkTheAdminArea(WidgetTester tester) async {
+  await _waitFor(
+    tester,
+    _appBarTitle('Admin Dashboard'),
+    timeout: const Duration(seconds: 30),
+    what: 'the title of the admin dashboard',
+  );
+  await _pumpFor(tester, const Duration(seconds: 4));
+
+  const destinations = <String, String>{
+    'Analytics': 'Revenue Analytics',
+    'Users': 'Manage Users',
+    'Rooms': 'All Rooms',
+    'Requests': 'Booking Requests',
+    'Messages': 'Messages',
+    'Invoices': 'All Invoices',
+    'Payments': 'Payments',
+    'Settings': 'Settings',
+    'Launch Areas': 'Launch Areas',
+    'Dashboard': 'Admin Dashboard',
+  };
+  for (final entry in destinations.entries) {
+    await _openAdminDestination(tester, entry.key, entry.value);
   }
+}
+
+/// Taps a tab of the bottom navigation.
+Future<void> _tapNavigationDestination(
+  WidgetTester tester,
+  String label,
+) async {
+  final tab = find.widgetWithText(NavigationDestination, label);
+  if (!_has(tab)) {
+    fail('The bottom navigation has no "$label" tab.');
+  }
+  await tester.tap(tab.first);
+  await _pumpFor(tester, const Duration(seconds: 3));
+}
+
+/// Checks every page of the student area.
+///
+/// Home, Search, Saved, Joined rooms (with both of its tabs) and the list of
+/// all requests. When the search returns a listing, its detail page is
+/// opened as well.
+Future<void> _checkTheStudentArea(WidgetTester tester) async {
+  await _waitFor(
+    tester,
+    find.text('Quick Filters'),
+    timeout: const Duration(seconds: 30),
+    what: 'the content of the student home screen',
+  );
+
+  // The list of every join request of the student, opened from the app bar
+  // of the home screen.
+  final myRequests = find.byTooltip('My requests');
+  if (!_has(myRequests)) {
+    fail('The home screen has no My requests button.');
+  }
+  await tester.tap(myRequests.first);
+  await _waitFor(
+    tester,
+    _appBarTitle('My Requests'),
+    timeout: const Duration(seconds: 30),
+    what: 'the My Requests screen',
+  );
+  await _pumpFor(tester, const Duration(seconds: 3));
+
+  await _tapNavigationDestination(tester, 'Home');
+  await _waitFor(
+    tester,
+    _appBarTitle('StayServe'),
+    timeout: const Duration(seconds: 20),
+    what: 'the home screen after My Requests',
+  );
+
+  // Search.
+  await _tapNavigationDestination(tester, 'Search');
+  await _waitFor(
+    tester,
+    _appBarTitle('Search Rooms'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Search Rooms screen',
+  );
+  // Rooms come from Firestore — give the first page time to arrive.
+  final roomCard = find.byType(RoomCard);
+  for (var attempt = 0; attempt < 10 && !_has(roomCard); attempt++) {
+    await _pumpFor(tester, const Duration(seconds: 1));
+  }
+  if (_has(roomCard)) {
+    // Tap the text area at the bottom of the card, not its middle — the
+    // middle of the card is the photo, which opens the photo viewer instead
+    // of the listing.
+    await _scrollTo(tester, roomCard.first);
+    final cardRect = tester.getRect(roomCard.first);
+    await tester.tapAt(Offset(cardRect.left + 24, cardRect.bottom - 20));
+    await _waitFor(
+      tester,
+      find.text('Amenities'),
+      timeout: const Duration(seconds: 30),
+      what: 'a room detail screen',
+    );
+    await _pumpFor(tester, const Duration(seconds: 2));
+    final back = find.byType(BackButton);
+    if (_has(back)) {
+      await tester.tap(back.first);
+      await _waitFor(
+        tester,
+        _appBarTitle('Search Rooms'),
+        timeout: const Duration(seconds: 20),
+        what: 'the search screen after the room detail',
+      );
+    }
+  }
+
+  // Saved rooms.
+  await _tapNavigationDestination(tester, 'Saved');
+  await _waitFor(
+    tester,
+    _appBarTitle('Saved Rooms'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Saved Rooms screen',
+  );
+  await _pumpFor(tester, const Duration(seconds: 3));
+
+  // Joined rooms with its two tabs.
+  await _tapNavigationDestination(tester, 'Joined');
+  await _waitFor(
+    tester,
+    _appBarTitle('My Rooms'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Joined rooms screen',
+  );
+  await _pumpFor(tester, const Duration(seconds: 3));
+  final requestsTab = find.widgetWithText(Tab, 'Requests');
+  if (_has(requestsTab)) {
+    await tester.tap(requestsTab.first);
+    await _pumpFor(tester, const Duration(seconds: 3));
+  }
+
+  await _tapNavigationDestination(tester, 'Home');
+  await _waitFor(
+    tester,
+    _appBarTitle('StayServe'),
+    timeout: const Duration(seconds: 20),
+    what: 'the home screen after Joined rooms',
+  );
+}
+
+/// Checks every page of the owner area.
+///
+/// Dashboard, My Rooms, the form of a new listing (and the edit form when
+/// the owner has a listing), Requests, Invoices and the profile.
+Future<void> _checkTheOwnerArea(WidgetTester tester) async {
+  await _waitFor(
+    tester,
+    find.text('Quick Actions'),
+    timeout: const Duration(seconds: 30),
+    what: 'the content of the owner dashboard',
+  );
+
+  // My Rooms.
+  await _tapNavigationDestination(tester, 'My Rooms');
+  await _waitFor(
+    tester,
+    _appBarTitle('My Rooms'),
+    timeout: const Duration(seconds: 30),
+    what: 'the My Rooms screen',
+  );
+  await _pumpFor(tester, const Duration(seconds: 4));
+
+  // The form of a new listing — the "+" of the app bar of My Rooms.
+  final add = find.byIcon(Icons.add);
+  if (_has(add)) {
+    await tester.tap(add.first);
+  } else {
+    final addRoom = find.text('Add a Room');
+    if (!_has(addRoom)) {
+      fail('My Rooms has no button to add a room.');
+    }
+    await tester.tap(addRoom.first);
+  }
+  await _waitFor(
+    tester,
+    _appBarTitle('Create Room Listing'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Create Room Listing screen',
+  );
+  await _pumpFor(tester, const Duration(seconds: 2));
+  final createBack = find.byType(BackButton);
+  if (_has(createBack)) {
+    await tester.tap(createBack.first);
+    await _waitFor(
+      tester,
+      _appBarTitle('My Rooms'),
+      timeout: const Duration(seconds: 20),
+      what: 'My Rooms after the create form',
+    );
+  }
+  await _pumpFor(tester, const Duration(seconds: 2));
+
+  // When the account already has a listing, its edit form is opened too.
+  final edit = find.text('Edit listing');
+  if (_has(edit)) {
+    await _scrollTo(tester, edit.first);
+    await tester.tap(edit.first);
+    await _waitFor(
+      tester,
+      _appBarTitle('Edit Room'),
+      timeout: const Duration(seconds: 30),
+      what: 'the Edit Room screen',
+    );
+    await _pumpFor(tester, const Duration(seconds: 2));
+    final editBack = find.byType(BackButton);
+    if (_has(editBack)) {
+      await tester.tap(editBack.first);
+      await _waitFor(
+        tester,
+        _appBarTitle('My Rooms'),
+        timeout: const Duration(seconds: 20),
+        what: 'My Rooms after the edit form',
+      );
+    }
+  }
+
+  // Requests.
+  await _tapNavigationDestination(tester, 'Requests');
+  await _waitFor(
+    tester,
+    _appBarTitle('Requests'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Requests screen of the owner',
+  );
+  await _pumpFor(tester, const Duration(seconds: 3));
+
+  // Invoices.
+  await _tapNavigationDestination(tester, 'Invoices');
+  await _waitFor(
+    tester,
+    _appBarTitle('Invoices'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Invoices screen of the owner',
+  );
+  await _pumpFor(tester, const Duration(seconds: 3));
+
+  // Back to the dashboard.
+  await _tapNavigationDestination(tester, 'Dashboard');
+  await _waitFor(
+    tester,
+    _appBarTitle('Dashboard'),
+    timeout: const Duration(seconds: 20),
+    what: 'the owner dashboard',
+  );
 }
 
 /// Opens the Messages section of the app bar.
@@ -221,14 +502,15 @@ Future<void> _openTheMessages(WidgetTester tester) async {
   }
   await tester.tap(messages.first);
 
-  await _pumpFor(tester, const Duration(seconds: 8));
+  await _waitFor(
+    tester,
+    _appBarTitle('Messages'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Messages section',
+  );
+  await _pumpFor(tester, const Duration(seconds: 5));
 
-  // The list of the conversations has a title of its own.
-  if (!_has(find.text('Messages'))) {
-    fail('The Messages section did not open.');
-  }
-
-  // Go back to the home screen.
+  // Go back to the home screen when the section was pushed onto a page.
   final back = find.byType(BackButton);
   if (_has(back)) {
     await tester.tap(back.first);
@@ -343,6 +625,39 @@ Future<void> _checkTheProfile(WidgetTester tester) async {
   }
 }
 
+/// Opens the notifications screen from the profile and comes back.
+Future<void> _openTheNotifications(WidgetTester tester) async {
+  if (!_profileIsOpen()) {
+    await _openTheProfile(tester);
+  }
+  final tile = find.text('Notifications');
+  if (!_has(tile)) {
+    fail('The profile has no Notifications entry.');
+  }
+  await _scrollTo(tester, tile);
+  await tester.tap(tile.first);
+  await _waitFor(
+    tester,
+    _appBarTitle('Notifications'),
+    timeout: const Duration(seconds: 30),
+    what: 'the Notifications screen',
+  );
+  await _pumpFor(tester, const Duration(seconds: 3));
+
+  final back = find.byType(BackButton);
+  if (!_has(back)) {
+    fail('The Notifications screen has no back button.');
+  }
+  await tester.tap(back.first);
+  await _waitFor(
+    tester,
+    _appBarTitle('Profile'),
+    timeout: const Duration(seconds: 20),
+    what: 'the profile after Notifications',
+  );
+  await _pumpFor(tester, const Duration(seconds: 2));
+}
+
 /// Opens Help & Support and sends a message.
 Future<void> _openTheSupport(WidgetTester tester) async {
   final tile = find.text('Help & Support');
@@ -427,26 +742,7 @@ Future<void> _theAdminAnswers(WidgetTester tester) async {
   );
 
   // The navigation of the admin area lives in a drawer on a phone.
-  final menu = find.byTooltip('Open navigation menu');
-  if (!_has(menu)) {
-    fail('The admin area has no navigation menu.');
-  }
-  await tester.tap(menu.first);
-  await _pumpFor(tester, const Duration(seconds: 5));
-
-  final destination = find.widgetWithText(
-    NavigationDrawerDestination,
-    'Messages',
-  );
-  if (!_has(destination)) {
-    fail('The navigation of the administrator has no Messages entry.');
-  }
-  await tester.tap(destination.first);
-  await _pumpFor(tester, const Duration(seconds: 10));
-
-  if (!_has(find.text('Messages'))) {
-    fail('The inbox of the administrator did not open.');
-  }
+  await _openAdminDestination(tester, 'Messages', 'Messages');
 
   // The administrator answers only when there is a thread of the
   // walkthrough — the account under test may be an administrator itself.
@@ -455,13 +751,17 @@ Future<void> _theAdminAnswers(WidgetTester tester) async {
   }
 
   // Every support thread has to be in the inbox of the administrator.
+  // The inbox discovers its threads through the server callable and then
+  // reads each thread document, so the first paint can come a few seconds
+  // after the screen itself opens.
   final support = find.text('StayServe Support');
-  if (!_has(support)) {
-    fail(
-      'The inbox of the administrator does not show the support thread of '
-      'the walkthrough.',
-    );
-  }
+  await _waitFor(
+    tester,
+    support,
+    timeout: const Duration(seconds: 30),
+    what:
+        'the support thread of the walkthrough in the inbox of the administrator',
+  );
   await tester.tap(support.first);
   await _pumpFor(tester, const Duration(seconds: 8));
 
@@ -530,9 +830,12 @@ Future<void> _theAdminAnswers(WidgetTester tester) async {
   await _openTheMessages(tester);
 
   final supportAgain = find.text('StayServe Support');
-  if (!_has(supportAgain)) {
-    fail('The thread of the support is not in the Messages section.');
-  }
+  await _waitFor(
+    tester,
+    supportAgain,
+    timeout: const Duration(seconds: 20),
+    what: 'the thread of the support in the Messages section',
+  );
   await tester.tap(supportAgain.first);
   await _pumpFor(tester, const Duration(seconds: 8));
 

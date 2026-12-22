@@ -83,12 +83,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     // Opening the chat clears the unread badge. Without this the counter
     // kept growing even though the user had read every message.
+    //
+    // The conversation list watches Firestore in real time, so the cleared
+    // counter arrives through the snapshot listener. Invalidating the list
+    // here used to tear down and rebuild the whole stream on every chat open.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref
           .read(conversationRepositoryProvider)
           .markConversationRead(widget.conversationId);
-      ref.invalidate(conversationsProvider);
     });
 
     // A message of the previous screen must not lie over the composer.
@@ -325,7 +328,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // already read.
     // ---------------------------------------------------------------------
     ref.listen(messagesProvider(widget.conversationId), (previous, next) {
-      final before = previous?.valueOrNull?.length ?? 0;
+      // The first snapshot only delivers the history which is already covered
+      // by the mark-read call in initState. Marking it read again doubled the
+      // backend work and restarted the conversation stream. Only messages
+      // which arrive after the history was loaded need a new mark-read.
+      if (previous == null || !previous.hasValue || !next.hasValue) return;
+      final before = previous.valueOrNull?.length ?? 0;
       final after = next.valueOrNull?.length ?? 0;
       if (after <= before) return;
       unawaited(
@@ -333,7 +341,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             .read(conversationRepositoryProvider)
             .markConversationRead(widget.conversationId),
       );
-      ref.invalidate(conversationsProvider);
     });
 
     ConversationModel? conversation;
@@ -489,6 +496,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               focusNode: _focusNode,
               isSending: _isSending,
               enabled: canSend,
+              isVerifying: !interactionReady && !detailsAsync.hasError,
               sendAsAdministrator: sendAsAdministrator,
               onSend: () => _send(
                 receiverId,
@@ -676,6 +684,7 @@ class _MessageInput extends StatelessWidget {
   final FocusNode focusNode;
   final bool isSending;
   final bool enabled;
+  final bool isVerifying;
   final bool sendAsAdministrator;
   final VoidCallback onSend;
 
@@ -684,6 +693,7 @@ class _MessageInput extends StatelessWidget {
     required this.focusNode,
     required this.isSending,
     required this.enabled,
+    this.isVerifying = false,
     required this.sendAsAdministrator,
     required this.onSend,
   });
@@ -714,6 +724,8 @@ class _MessageInput extends StatelessWidget {
                     ? sendAsAdministrator
                           ? 'Reply as StayServe Admin…'
                           : 'Type a message...'
+                    : isVerifying
+                    ? 'Checking conversation…'
                     : 'Messaging is unavailable',
                 counterText: '',
                 border: OutlineInputBorder(

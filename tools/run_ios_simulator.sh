@@ -3,9 +3,11 @@
 # Runs the app on the iOS simulator and walks through it.
 #
 # The walkthrough (integration_test/app_walkthrough_test.dart) signs in with a
-# disposable account, opens the Messages section, the profile and the Help &
-# Support thread and sends a message. The account is created before the run
-# and deleted afterwards, so the production data stays untouched.
+# disposable account, visits every page of the role, opens the Messages
+# section, Notifications, the profile and the Help & Support thread and sends
+# a message. A disposable administrator answers the message. The accounts are
+# created before the run and deleted afterwards, so the production data stays
+# untouched.
 #
 # Usage:
 #   bash tools/run_ios_simulator.sh                 # the student
@@ -25,6 +27,8 @@ REPORT="$ROOT/build/ios_simulator_report.txt"
 LOG="$ROOT/build/ios_simulator_run.log"
 EMAIL="ios-sim-$(date +%s)-$RANDOM@stayserve.test"
 PASSWORD="StayServe-$(date +%s)-$RANDOM!"
+ADMIN_EMAIL="ios-admin-$(date +%s)-$RANDOM@stayserve.test"
+ADMIN_PASSWORD="StayServe-$(date +%s)-$RANDOM!"
 
 mkdir -p "$ROOT/build"
 : > "$REPORT"
@@ -44,6 +48,8 @@ cleanup() {
   log "== the cleanup =="
   node tools/disposable_account.mjs delete --email "$EMAIL" >> "$REPORT" 2>&1 \
     || log "the disposable account could not be deleted: $EMAIL"
+  node tools/disposable_account.mjs delete --email "$ADMIN_EMAIL" >> "$REPORT" 2>&1 \
+    || log "the disposable administrator could not be deleted: $ADMIN_EMAIL"
 }
 trap cleanup EXIT
 
@@ -134,6 +140,17 @@ if ! node tools/disposable_account.mjs create --email "$EMAIL" --password "$PASS
 fi
 log "the account: $EMAIL"
 
+# The administrator of the second half of the walkthrough: it answers the
+# support message, and the user has to see the answer. The administrator is
+# also the account under test when the role is "admin".
+log ""
+log "== the disposable administrator =="
+if ! node tools/disposable_account.mjs create --email "$ADMIN_EMAIL" --password "$ADMIN_PASSWORD" --role admin >> "$LOG" 2>&1; then
+  log "The disposable administrator could not be created — see $LOG."
+  exit 1
+fi
+log "the administrator: $ADMIN_EMAIL"
+
 # ---------------------------------------------------------------------------
 # 3. The walkthrough
 # ---------------------------------------------------------------------------
@@ -149,6 +166,8 @@ flutter drive \
   --dart-define=STAYSERVE_TEST_PASSWORD="$PASSWORD" \
   --dart-define=STAYSERVE_TEST_PINCODE="$PINCODE" \
   --dart-define=STAYSERVE_TEST_ROLE="$ROLE" \
+  --dart-define=STAYSERVE_ADMIN_EMAIL="$ADMIN_EMAIL" \
+  --dart-define=STAYSERVE_ADMIN_PASSWORD="$ADMIN_PASSWORD" \
   >> "$LOG" 2>&1
 STATUS=$?
 

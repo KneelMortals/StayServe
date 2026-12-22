@@ -9,6 +9,7 @@ import './firebase';
 
 import {
   areNotificationsEnabled,
+  notificationsEnabledFromData,
   platformFeeFor,
   resolveAgreedTerms,
   resolveAgreedTermsFromData,
@@ -35,6 +36,7 @@ import {
 } from './accounts';
 import {
   assertPairIsNotBlocked,
+  blockedUserRef,
   profileDisplayName,
   readPairBlockStateInTransaction,
   safeDisplayText,
@@ -170,9 +172,12 @@ async function notify(
   body: string,
   type: string,
   data: Record<string, string> = {},
+  options: { notificationsEnabled?: boolean } = {},
 ): Promise<void> {
   try {
-    if (!(await areNotificationsEnabled())) {
+    const enabled =
+      options.notificationsEnabled ?? (await areNotificationsEnabled());
+    if (!enabled) {
       console.log('Notifications are disabled — skipping notification', type);
       return;
     }
@@ -197,23 +202,47 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
   // The live Auth phone is authoritative. This check also repairs a legacy
   // profile which predates the server-owned `phoneVerified` cache before the
   // transaction below evaluates the student's role.
-  await assertActiveAccount(uid);
+  const accountCheck = assertActiveAccount(uid);
   const roomId = String(data?.roomId || '').trim();
   if (!roomId) {
+    await accountCheck;
     throw new functions.https.HttpsError('invalid-argument', 'Missing room');
   }
 
   const roomRef = db.collection('rooms').doc(roomId);
   const studentRef = db.collection('users').doc(uid);
 
-  // Only one open request per student and room.
-  const existing = await db
-    .collection('joinRequests')
-    .where('roomId', '==', roomId)
-    .where('studentId', '==', uid)
-    .where('status', 'in', OPEN_STATUSES)
-    .limit(1)
-    .get();
+  // The duplicate queries, the room read and the live account check are
+  // independent. Starting them together hides the Firestore round-trips
+  // behind the live Auth lookup. The account error still wins, so the order
+  // in which failures are reported does not change.
+  const [accountOutcome, existingOutcome, tenancyOutcome, roomOutcome] =
+    await Promise.allSettled([
+      accountCheck,
+      // Only one open request per student and room.
+      db
+        .collection('joinRequests')
+        .where('roomId', '==', roomId)
+        .where('studentId', '==', uid)
+        .where('status', 'in', OPEN_STATUSES)
+        .limit(1)
+        .get(),
+      // The student may not book a room they already live in.
+      db
+        .collection('joinRequests')
+        .where('roomId', '==', roomId)
+        .where('studentId', '==', uid)
+        .where('status', 'in', TENANT_STATUSES)
+        .limit(1)
+        .get(),
+      roomRef.get(),
+    ]);
+  if (accountOutcome.status === 'rejected') throw accountOutcome.reason;
+  if (existingOutcome.status === 'rejected') throw existingOutcome.reason;
+  if (tenancyOutcome.status === 'rejected') throw tenancyOutcome.reason;
+  if (roomOutcome.status === 'rejected') throw roomOutcome.reason;
+
+  const existing = existingOutcome.value;
   if (!existing.empty) {
     throw new functions.https.HttpsError(
       'already-exists',
@@ -221,14 +250,7 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
     );
   }
 
-  // The student may not book a room they already live in.
-  const tenancy = await db
-    .collection('joinRequests')
-    .where('roomId', '==', roomId)
-    .where('studentId', '==', uid)
-    .where('status', 'in', TENANT_STATUSES)
-    .limit(1)
-    .get();
+  const tenancy = tenancyOutcome.value;
   if (!tenancy.empty) {
     throw new functions.https.HttpsError(
       'already-exists',
@@ -242,7 +264,7 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
   // before the transaction. The transaction below re-reads both the listing
   // and the owner profile and refuses a participant whose identity or role
   // changed after this check.
-  const roomForOwner = await roomRef.get();
+  const roomForOwner = roomOutcome.value;
   if (!roomForOwner.exists) {
     throw new functions.https.HttpsError(
       'not-found',
@@ -309,13 +331,25 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
   let createdMonthlyRent = 0;
   let percentage = 0;
   let payer: 'student' | 'owner' = 'owner';
+  let notificationsEnabled = true;
 
   await db.runTransaction(async (transaction) => {
+    // The checks below all read documents before the first write. They are
+    // fetched together in two batches (the owner id and the block pair are
+    // only known after the room / listing snapshot is read), which keeps the
+    // transaction to two read round-trips without relaxing any check.
+    const [studentSnapshot, roomSnapshot, lockSnapshot, settingsSnapshot] =
+      await transaction.getAll(
+        studentRef,
+        roomRef,
+        lockRef,
+        db.collection('settings').doc('platform'),
+      );
+
     // The student's live profile is read in the same transaction as the
     // request. This is the authoritative student-only check: a role change
     // and a booking request cannot both commit from contradictory profile
     // versions.
-    const studentSnapshot = await transaction.get(studentRef);
     if (
       !canBookAsStudent({
         exists: studentSnapshot.exists,
@@ -335,7 +369,6 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
     // operations cannot race: either the request is created first and the
     // deletion sees it, or the deletion marks the room first and this
     // transaction refuses the new request.
-    const roomSnapshot = await transaction.get(roomRef);
     if (!roomSnapshot.exists) {
       throw new functions.https.HttpsError(
         'not-found',
@@ -364,12 +397,18 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
       );
     }
 
-    // The owner profile is read in the same transaction as the request. A
-    // demoted, banned or deleting owner therefore cannot gain a new request
-    // after their live authority was removed.
-    const ownerSnapshot = await transaction.get(
-      db.collection('users').doc(ownerId),
-    );
+    // The owner profile, and both directions of the personal block, are read
+    // in the same transaction as the request. A demoted, banned or deleting
+    // owner therefore cannot gain a new request after their live authority
+    // was removed, and a block and a new booking request cannot both commit
+    // from contradictory states.
+    const blockPair = [uid, ownerId].sort();
+    const [ownerSnapshot, firstBlockSnapshot, secondBlockSnapshot] =
+      await transaction.getAll(
+        db.collection('users').doc(ownerId),
+        blockedUserRef(blockPair[0], blockPair[1]),
+        blockedUserRef(blockPair[1], blockPair[0]),
+      );
     assertParticipantRoleUnchanged(
       ownerSnapshot,
       expectedOwnerRole,
@@ -389,14 +428,10 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
       );
     }
 
-    // A personal block is effective in either direction. It is read in the
-    // same transaction as the request so a block and a new booking request
-    // cannot both commit from contradictory states.
-    const blockState = await readPairBlockStateInTransaction(
-      transaction,
-      uid,
-      ownerId,
-    );
+    const blockState = {
+      firstBlockedSecond: firstBlockSnapshot.exists,
+      secondBlockedFirst: secondBlockSnapshot.exists,
+    };
     assertPairIsNotBlocked(blockState);
 
     const eligibility = decideRoomBookingEligibility(room, ownerId);
@@ -417,18 +452,15 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
 
     // Both fee terms come from one settings snapshot. A percentage and a
     // payer from two different configuration versions can never be written
-    // to the same request.
-    const settingsSnapshot = await transaction.get(
-      db.collection('settings').doc('platform'),
-    );
-    const agreedTerms = resolveAgreedTermsFromData(
-      {},
-      settingsSnapshot.data() as Record<string, any> | undefined,
-    );
+    // to the same request. The same snapshot also carries the notification
+    // switch, so the notification phase does not read the settings again.
+    const settingsData = settingsSnapshot.data() as
+      | Record<string, any>
+      | undefined;
+    const agreedTerms = resolveAgreedTermsFromData({}, settingsData);
     percentage = agreedTerms.percentage;
     payer = agreedTerms.payer;
-
-    const lockSnapshot = await transaction.get(lockRef);
+    notificationsEnabled = notificationsEnabledFromData(settingsData);
 
     if (lockSnapshot.exists) {
       const lockedRequestId = String(lockSnapshot.get('requestId') || '');
@@ -515,37 +547,40 @@ export const createJoinRequest = callableHttps.onCall(async (data, context) => {
   // platform on the platform's own UPI, and it is charged only once — on
   // the first payment of the booking.
   // ---------------------------------------------------------------------
-  await notify(
-    createdOwnerId,
-    'New Join Request',
-    payer === 'owner'
-      ? `A student wants to join your room. After the student confirms the ` +
-        `request, please pay the ${percentage}% StayServe platform fee ` +
-        `(₹${feeAmount}) to our UPI ${PLATFORM_UPI_VPA} ` +
-        `(${PLATFORM_UPI_NAME}). It is charged only once — on the first ` +
-        'payment of the booking.'
-      : `A student wants to join your room. After the student confirms the ` +
-        `request, the ${percentage}% StayServe platform fee (₹${feeAmount}) ` +
-        `is paid by the student to our UPI ${PLATFORM_UPI_VPA} ` +
-        `(${PLATFORM_UPI_NAME}).`,
-    'joinRequest',
-    { requestId, roomId },
-  );
-
-  // ---------------------------------------------------------------------
-  // The student gets the confirmation as well.
-  //
-  // Without it the request simply disappeared into the void until the
-  // owner happened to look at their phone.
-  // ---------------------------------------------------------------------
-  await notify(
-    uid,
-    'Booking requested',
-    `Your request for "${String(createdRoomTitle || 'the room')}" was sent to the ` +
-      'owner. You will be notified as soon as they approve it.',
-    'joinRequest',
-    { requestId, roomId },
-  );
+  // Both notifications are independent, so they are written and pushed in
+  // parallel. The request transaction has already committed; the caller only
+  // waits for the notification documents to exist.
+  await Promise.all([
+    notify(
+      createdOwnerId,
+      'New Join Request',
+      payer === 'owner'
+        ? `A student wants to join your room. After the student confirms the ` +
+          `request, please pay the ${percentage}% StayServe platform fee ` +
+          `(₹${feeAmount}) to our UPI ${PLATFORM_UPI_VPA} ` +
+          `(${PLATFORM_UPI_NAME}). It is charged only once — on the first ` +
+          'payment of the booking.'
+        : `A student wants to join your room. After the student confirms the ` +
+          `request, the ${percentage}% StayServe platform fee (₹${feeAmount}) ` +
+          `is paid by the student to our UPI ${PLATFORM_UPI_VPA} ` +
+          `(${PLATFORM_UPI_NAME}).`,
+      'joinRequest',
+      { requestId, roomId },
+      { notificationsEnabled },
+    ),
+    // The student gets the confirmation as well. Without it the request
+    // simply disappeared into the void until the owner happened to look at
+    // their phone.
+    notify(
+      uid,
+      'Booking requested',
+      `Your request for "${String(createdRoomTitle || 'the room')}" was sent to the ` +
+        'owner. You will be notified as soon as they approve it.',
+      'joinRequest',
+      { requestId, roomId },
+      { notificationsEnabled },
+    ),
+  ]);
 
   return {
     success: true,
@@ -588,9 +623,19 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
     throw new functions.https.HttpsError('invalid-argument', 'Missing booking request');
   }
 
-  await assertActiveAccount(uid);
+  const accountCheck = assertActiveAccount(uid);
 
   const ref = db.collection('joinRequests').doc(requestId);
+
+  // The live account check and the preliminary request read are independent.
+  // Starting them together hides the Firestore read behind the live Auth
+  // lookup; the account error still takes precedence if both fail.
+  const [accountOutcome, preliminaryOutcome] = await Promise.allSettled([
+    accountCheck,
+    ref.get(),
+  ]);
+  if (accountOutcome.status === 'rejected') throw accountOutcome.reason;
+  if (preliminaryOutcome.status === 'rejected') throw preliminaryOutcome.reason;
 
   // Approval advances the request with a student as the other participant.
   // Read that participant before the transaction and verify the student's
@@ -598,7 +643,7 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
   // student profile and verifies the role, registration and active state.
   let expectedStudentId = '';
   let expectedStudentRole = '';
-  const preliminaryRequest = await ref.get();
+  const preliminaryRequest = preliminaryOutcome.value;
   if (preliminaryRequest.exists) {
     const preliminaryData = preliminaryRequest.data() as Record<string, any>;
     if (approve && preliminaryData.ownerId === uid) {
@@ -620,7 +665,14 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
   // The request is read inside the transaction, so the state that is
   // checked is the state the write is based on.
   const request = await db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(ref);
+    // The request and the caller's live owner profile are read together in
+    // one round-trip. A role change therefore still cannot race with an
+    // approval: either the approval sees the old owner role and commits
+    // first, or the role change commits first and the approval is refused.
+    const [snapshot, ownerSnapshot] = await transaction.getAll(
+      ref,
+      db.collection('users').doc(uid),
+    );
     if (!snapshot.exists) {
       throw new functions.https.HttpsError(
         'not-found',
@@ -637,13 +689,6 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
       );
     }
 
-    // The caller's live owner role is read in the same transaction as the
-    // request. A role change therefore cannot race with an approval: either
-    // the approval sees the old owner role and commits first, or the role
-    // change commits first and the approval is refused.
-    const ownerSnapshot = await transaction.get(
-      db.collection('users').doc(uid),
-    );
     if (
       !canActAsRoomOwner({
         exists: ownerSnapshot.exists,
@@ -664,6 +709,8 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
     // first: a malformed legacy request must produce the intended
     // precondition error, not an invalid Firestore document path while the
     // block documents are read.
+    let tenantSnapshot: firestore.DocumentSnapshot | null = null;
+    let roomSnapshot: firestore.DocumentSnapshot | null = null;
     if (approve) {
       if (!hasValidBookingParties(request)) {
         throw new functions.https.HttpsError(
@@ -678,11 +725,25 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
           'The student on this request changed. Please try again.',
         );
       }
-      const blockState = await readPairBlockStateInTransaction(
-        transaction,
-        String(request.studentId || '').trim(),
-        uid,
-      );
+      // The student, the listing and both block documents are read in one
+      // batch before the status checks below. Reads have no side effects,
+      // so the error precedence of the checks stays exactly the same while
+      // the transaction needs only two read round-trips in total.
+      const roomId = String(request.roomId || '').trim();
+      const blockPair = [studentId, uid].sort();
+      const refs: firestore.DocumentReference[] = [
+        db.collection('users').doc(studentId),
+        blockedUserRef(blockPair[0], blockPair[1]),
+        blockedUserRef(blockPair[1], blockPair[0]),
+      ];
+      if (roomId) refs.push(db.collection('rooms').doc(roomId));
+      const snapshots = await transaction.getAll(...refs);
+      tenantSnapshot = snapshots[0];
+      const blockState = {
+        firstBlockedSecond: snapshots[1].exists,
+        secondBlockedFirst: snapshots[2].exists,
+      };
+      roomSnapshot = roomId ? snapshots[3] : null;
       assertPairIsNotBlocked(blockState);
     }
 
@@ -721,20 +782,17 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
         );
       }
 
-      const tenantSnapshot = await transaction.get(
-        db.collection('users').doc(studentId),
-      );
       assertParticipantRoleUnchanged(
-        tenantSnapshot,
+        tenantSnapshot!,
         expectedStudentRole,
         'The student on this request changed. Please try again.',
       );
       if (
         !canBookAsStudent({
-          exists: tenantSnapshot.exists,
-          registrationCompleted: tenantSnapshot.get('registrationCompleted'),
-          isActive: tenantSnapshot.get('isActive'),
-          role: tenantSnapshot.get('role'),
+          exists: tenantSnapshot!.exists,
+          registrationCompleted: tenantSnapshot!.get('registrationCompleted'),
+          isActive: tenantSnapshot!.get('isActive'),
+          role: tenantSnapshot!.get('role'),
         })
       ) {
         throw new functions.https.HttpsError(
@@ -752,10 +810,7 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
           'This request does not identify a room.',
         );
       }
-      const roomSnapshot = await transaction.get(
-        db.collection('rooms').doc(roomId),
-      );
-      if (!roomSnapshot.exists) {
+      if (!roomSnapshot || !roomSnapshot.exists) {
         throw new functions.https.HttpsError(
           'failed-precondition',
           'That room no longer exists',
@@ -790,46 +845,63 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
     return request;
   });
 
-  await notify(
-    request.studentId,
-    approve ? 'Your request was approved' : 'Request declined',
-    approve
-      ? 'The owner accepted your request. Please confirm it; the platform-fee ' +
-        'payment can be submitted after both parties confirm.'
-      : reason || 'The owner could not accept your request.',
-    approve ? 'joinConfirmed' : 'joinRequest',
-    { requestId, roomId: String(request.roomId || '') },
-  );
+  // The notification switch and the agreed terms are independent of each
+  // other, and both notifications are independent of the order in which they
+  // are written. Reading the switch once and writing the notifications in
+  // parallel removes the sequential waits from the response path.
+  const [notificationsEnabled, terms] = await Promise.all([
+    areNotificationsEnabled(),
+    approve ? resolveAgreedTerms(request) : Promise.resolve(null),
+  ]);
+
+  const notifications: Promise<void>[] = [
+    notify(
+      request.studentId,
+      approve ? 'Your request was approved' : 'Request declined',
+      approve
+        ? 'The owner accepted your request. Please confirm it; the platform-fee ' +
+          'payment can be submitted after both parties confirm.'
+        : reason || 'The owner could not accept your request.',
+      approve ? 'joinConfirmed' : 'joinRequest',
+      { requestId, roomId: String(request.roomId || '') },
+      { notificationsEnabled },
+    ),
+  ];
 
   // ---------------------------------------------------------------------
   // The owner accepted the request, but the booking is not active yet. The
   // student still has to confirm it. The owner is told that the platform fee
   // becomes payable only after that confirmation.
   // ---------------------------------------------------------------------
-  if (approve) {
+  if (approve && terms) {
     // The terms that were agreed when the request was made — the owner is
     // told the amount that will really be charged.
-    const { percentage, payer } = await resolveAgreedTerms(request);
+    const { percentage, payer } = terms;
     const monthlyRent = Number(request.monthlyRentAtJoin || 0);
     const feeAmount = platformFeeFor(monthlyRent, percentage);
 
-    await notify(
-      request.ownerId,
-      'Request accepted — waiting for the student',
-      payer === 'owner'
-        ? `The student wants to join your room. After the student confirms, ` +
-          `please pay the ${percentage}% StayServe platform fee ` +
-          `(₹${feeAmount}) to our UPI ${PLATFORM_UPI_VPA} ` +
-          `(${PLATFORM_UPI_NAME}). It is charged only once — after that the ` +
-          'rent is settled directly with the student.'
-        : `The student wants to join your room. After the student confirms, ` +
-          `the ${percentage}% StayServe platform fee (₹${feeAmount}) is paid ` +
-          `by the student to our UPI ${PLATFORM_UPI_VPA} ` +
-          `(${PLATFORM_UPI_NAME}).`,
-      'joinConfirmed',
-      { requestId, roomId: String(request.roomId || '') },
+    notifications.push(
+      notify(
+        request.ownerId,
+        'Request accepted — waiting for the student',
+        payer === 'owner'
+          ? `The student wants to join your room. After the student confirms, ` +
+            `please pay the ${percentage}% StayServe platform fee ` +
+            `(₹${feeAmount}) to our UPI ${PLATFORM_UPI_VPA} ` +
+            `(${PLATFORM_UPI_NAME}). It is charged only once — after that the ` +
+            'rent is settled directly with the student.'
+          : `The student wants to join your room. After the student confirms, ` +
+            `the ${percentage}% StayServe platform fee (₹${feeAmount}) is paid ` +
+            `by the student to our UPI ${PLATFORM_UPI_VPA} ` +
+            `(${PLATFORM_UPI_NAME}).`,
+        'joinConfirmed',
+        { requestId, roomId: String(request.roomId || '') },
+        { notificationsEnabled },
+      ),
     );
   }
+
+  await Promise.all(notifications);
 
   return { success: true, status: approve ? 'ownerConfirmed' : 'rejected' };
 });

@@ -270,6 +270,19 @@ export function platformFeeFor(monthlyRent: number, percentage: number): number 
 }
 
 /**
+ * Whether notifications are enabled in an already-read settings snapshot.
+ *
+ * An explicit boolean wins. A missing or malformed value keeps the existing
+ * default (notifications on), matching [areNotificationsEnabled].
+ */
+export function notificationsEnabledFromData(
+  settings: Record<string, any> | undefined,
+): boolean {
+  const value = settings?.notificationsEnabled;
+  return typeof value === 'boolean' ? value : true;
+}
+
+/**
  * Whether the platform may send notifications.
  *
  * The admin can switch this off from Admin → Settings. It is honoured by

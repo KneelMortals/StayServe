@@ -50,6 +50,22 @@ class StudentRequestsView extends ConsumerStatefulWidget {
 
 class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
   String? _busyRequestId;
+  String? _busyAction;
+
+  void _beginBusy(String requestId, String action) {
+    setState(() {
+      _busyRequestId = requestId;
+      _busyAction = action;
+    });
+  }
+
+  void _endBusy() {
+    if (!mounted) return;
+    setState(() {
+      _busyRequestId = null;
+      _busyAction = null;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -115,6 +131,9 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
                 child: _StudentRequestCard(
                   request: request,
                   isBusy: _busyRequestId == request.requestId,
+                  busyAction: _busyRequestId == request.requestId
+                      ? _busyAction
+                      : null,
                   onConfirm: () => _confirmRequest(request),
                   onPay: () => _startPayment(request),
                   onCancel: () => _cancelRequest(request),
@@ -138,7 +157,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
   /// Student confirmation and payment submission are deliberately separate:
   /// the platform fee becomes payable only after this transition succeeds.
   Future<void> _confirmRequest(JoinRequestModel request) async {
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'confirm');
     try {
       await ref
           .read(studentJoinRequestProvider)
@@ -155,19 +174,19 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
   Future<void> _startPayment(JoinRequestModel request) async {
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'pay');
     try {
       await _showPaymentSheet(request);
     } catch (e) {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -191,7 +210,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
     );
     if (reason == null || !mounted) return;
 
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'cancel');
     try {
       await ref
           .read(studentJoinRequestProvider)
@@ -203,13 +222,13 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
   /// Opens the verified conversation for this owner and listing.
   Future<void> _openChat(JoinRequestModel request) async {
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'message');
     try {
       final opened = await ref
           .read(conversationRepositoryProvider)
@@ -233,7 +252,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -268,7 +287,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
     );
     if (shouldChange != true || !mounted) return;
 
-    setState(() => _busyRequestId = request.requestId);
+    _beginBusy(request.requestId, 'block');
     try {
       final repository = ref.read(conversationRepositoryProvider);
       if (blockedByMe) {
@@ -298,7 +317,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
       if (!mounted) return;
       _showSnack(readableAuthError(e), isError: true);
     } finally {
-      if (mounted) setState(() => _busyRequestId = null);
+      _endBusy();
     }
   }
 
@@ -317,6 +336,7 @@ class _StudentRequestsViewState extends ConsumerState<StudentRequestsView> {
 class _StudentRequestCard extends ConsumerWidget {
   final JoinRequestModel request;
   final bool isBusy;
+  final String? busyAction;
   final VoidCallback onConfirm;
   final VoidCallback onPay;
   final VoidCallback onCancel;
@@ -329,6 +349,7 @@ class _StudentRequestCard extends ConsumerWidget {
   const _StudentRequestCard({
     required this.request,
     required this.isBusy,
+    this.busyAction,
     required this.onConfirm,
     required this.onPay,
     required this.onCancel,
@@ -421,7 +442,10 @@ class _StudentRequestCard extends ConsumerWidget {
                   vertical: AppSpacing.xs,
                 ),
                 decoration: BoxDecoration(
-                  color: statusColors(context, joinRequestTone(request.status)).container,
+                  color: statusColors(
+                    context,
+                    joinRequestTone(request.status),
+                  ).container,
                   borderRadius: BorderRadius.circular(AppBorderRadius.full),
                 ),
                 child: Text(
@@ -506,6 +530,7 @@ class _StudentRequestCard extends ConsumerWidget {
                 'Message owner',
                 isBusy || progressionBlocked ? null : onMessage,
                 ButtonType.secondary,
+                action: 'message',
               ),
               if (blockedByMe)
                 _actionButton(
@@ -514,6 +539,7 @@ class _StudentRequestCard extends ConsumerWidget {
                       ? null
                       : () => onToggleBlock(ownerName, true),
                   ButtonType.primary,
+                  action: 'block',
                 )
               else if (!blockedMe)
                 _actionButton(
@@ -522,6 +548,7 @@ class _StudentRequestCard extends ConsumerWidget {
                       ? null
                       : () => onToggleBlock(ownerName, false),
                   ButtonType.danger,
+                  action: 'block',
                 ),
               // Once the owner accepted the request the student knows where
               // the room is and may review it.
@@ -534,6 +561,7 @@ class _StudentRequestCard extends ConsumerWidget {
                   'Confirm Request',
                   isBusy || progressionBlocked ? null : onConfirm,
                   ButtonType.primary,
+                  action: 'confirm',
                 ),
               if (canPay)
                 _actionButton(
@@ -542,6 +570,7 @@ class _StudentRequestCard extends ConsumerWidget {
                       : 'Pay Platform Fee',
                   isBusy || progressionBlocked ? null : onPay,
                   ButtonType.primary,
+                  action: 'pay',
                 ),
               // A student may withdraw only before the booking is activated.
               // After activation, the room owner or an administrator ends
@@ -551,6 +580,7 @@ class _StudentRequestCard extends ConsumerWidget {
                   'Cancel',
                   isBusy ? null : onCancel,
                   ButtonType.danger,
+                  action: 'cancel',
                 ),
             ],
           ),
@@ -571,12 +601,21 @@ class _StudentRequestCard extends ConsumerWidget {
       request.status == JoinRequestStatus.cancelled;
 
   /// One button of the action row.
-  Widget _actionButton(String label, VoidCallback? onPressed, ButtonType type) {
+  ///
+  /// The pressed action shows a progress ring while the backend verifies the
+  /// transition, so confirming or cancelling never looks unresponsive.
+  Widget _actionButton(
+    String label,
+    VoidCallback? onPressed,
+    ButtonType type, {
+    String? action,
+  }) {
     return SizedBox(
       width: 150,
       child: AppButton(
         label: label,
         onPressed: onPressed,
+        isLoading: isBusy && action != null && busyAction == action,
         isFullWidth: true,
         type: type,
       ),
