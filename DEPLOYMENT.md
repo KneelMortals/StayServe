@@ -265,6 +265,63 @@ The complete rollout and rollback checklist is in
 > the requests are only refused when the enforcement is switched on in the
 > Firebase console.
 
+### 3.8 Forced updates, update links and maintenance
+
+The app reads these Firebase Remote Config parameters on the splash screen
+before login:
+
+| Parameter | Example | Meaning |
+|---|---|---|
+| `min_app_version` | `1.0.3` | Plain dotted version (`x.y.z`). The update dialog appears when the installed app is older than this. |
+| `force_update` | `true` | With `min_app_version`, turns the dialog into a non-dismissible **Update Required** gate (barrier tap and Android system back are blocked). |
+| `latest_version` | `1.0.3` | Informational latest version. |
+| `update_message` | `Please update…` | Text shown in the update dialog. |
+| `update_url_android` | `https://play.google.com/store/apps/details?id=com.stayserve.stayserve` | Opened by **Update Now** on Android only. Never used on iOS. |
+| `update_url_ios` | `https://apps.apple.com/app/id…` | Opened by **Update Now** on iOS only. Never used on Android. |
+| `maintenance_mode` / `maintenance_message` | `false` / `…` | Shows the "Under Maintenance" dialog when `true`. |
+
+Remote Config fetches at most every **5 minutes** (`remoteConfigMinimumFetchInterval`
+in `lib/firebase/remote_config/remote_config_service.dart`); a cached value
+still applies immediately, and malformed versions fail open instead of
+crashing or locking users out. If `update_url_android` or `update_url_ios`
+is empty, the app shows a message naming the right store and does **not**
+open the other platform's link.
+
+**Turn a forced update on (client-side gate):**
+
+1. Publish the new release first — users must have somewhere to download it.
+2. Edit Firebase Console → Remote Config (or `remoteconfig.json` and
+   `firebase deploy --only remoteconfig`). Use **plain `1.0.3`**, not
+   `v1.0.3` and not `1.0.3+4`.
+3. Set `min_app_version` to the new version, `force_update` to `true`,
+   fill `update_url_android` (and `update_url_ios` once the iOS listing
+   exists), and update `update_message`.
+4. Publish the Remote Config template. Devices pick it up on their next cold
+   start after the 5-minute fetch interval; reinstall/clear data fetches
+   immediately.
+
+**Optional server-side hard gate:** stock old clients can otherwise still
+call Cloud Functions by bypassing the UI, and the client gate fails open
+when Remote Config is unreachable. Every callable request from this version
+carries a small metadata envelope (`__stayserve: {clientVersion, platform}`)
+that `functions/src/appCheck.ts` removes before the handler runs. Set
+`MIN_APP_VERSION` (and optionally `MIN_APP_VERSION_ANDROID`,
+`MIN_APP_VERSION_IOS`, `MIN_APP_VERSION_WEB`) in `functions/.env`, then
+redeploy the functions:
+
+```dotenv
+# functions/.env — only after the new version is downloadable
+MIN_APP_VERSION=1.0.3
+```
+
+Older versions — and raw callers with no version metadata — then receive
+`failed-precondition` ("This version of StayServe is no longer supported…").
+Leave the variable empty to disable the server gate. This is still not a
+cryptographic boundary: a modified client can forge its version string, and
+direct Firestore reads/writes do not pass through callables. The release
+steps above still apply; never set the minimum before the new artifact is
+live.
+
 ---
 
 ## 4. What the OTP functions do
@@ -1048,16 +1105,16 @@ holds nothing else:
 ```bash
 cd build/app/outputs/flutter-apk
 rm -f ./*.sha1
-mv app-arm64-v8a-release.apk StayServe-1.0.2-arm64-v8a.apk
-mv app-armeabi-v7a-release.apk StayServe-1.0.2-armeabi-v7a.apk
-mv app-x86_64-release.apk StayServe-1.0.2-x86_64.apk
+mv app-arm64-v8a-release.apk StayServe-1.0.3-arm64-v8a.apk
+mv app-armeabi-v7a-release.apk StayServe-1.0.3-armeabi-v7a.apk
+mv app-x86_64-release.apk StayServe-1.0.3-x86_64.apk
 ```
 
 | File | Size | For |
 |---|---|---|
-| `StayServe-1.0.2-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
-| `StayServe-1.0.2-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
-| `StayServe-1.0.2-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
+| `StayServe-1.0.3-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
+| `StayServe-1.0.3-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
+| `StayServe-1.0.3-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
 
 Every one of them is below the limit of **40 MB per device**. A **universal**
 APK (one file for every processor) would be about 70 MB — it carries the
@@ -1068,7 +1125,7 @@ runs only its own part, so the space it takes on the phone is the same.
 phone: it is the file for Google Play (the Play Console splits it into the
 right file for every phone itself).
 
-The package name is `com.stayserve.stayserve`, the version is `1.0.2+3`, and
+The package name is `com.stayserve.stayserve`, the version is `1.0.3+4`, and
 the name on the home screen is **StayServe**.
 
 A phone which already has an earlier build of StayServe accepts the new file
@@ -2004,7 +2061,7 @@ The current admin of this project is **`shauryapratapraiom@gmail.com`**
    `firebase-tools` still asks for `^7.5.21`; the API which `firebase-tools`
    uses (`tar.create`) is unchanged in 8.x.
 7. **Some end-to-end paths still depend on external services.** The local
-   suite contains 671 Dart/widget tests (2026-12-21), 461 backend callable
+   suite contains 684 Dart/widget tests (2026-12-22), 1003 backend callable
    state-machine/security checks, 170 Firestore-rules assertions and 30
    Storage-rules assertions. The private-location operator CLI has its own
    regression suite. Against production, the deployed-rules check reports 46

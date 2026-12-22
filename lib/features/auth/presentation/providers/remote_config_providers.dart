@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
@@ -31,6 +33,38 @@ final forceUpdateCheckProvider = FutureProvider<ForceUpdateResult>((ref) async {
     maintenanceMessage: remoteConfig.getMaintenanceMessage(),
   );
 });
+
+/// The update link that belongs to the platform the app is running on.
+///
+/// Android never opens the iOS link and iOS never opens the Android link —
+/// the old code always preferred [ForceUpdateResult.updateUrlAndroid]. An
+/// empty string means this platform has no update link configured; the
+/// caller must not silently fall back to the other platform's store.
+String updateUrlForPlatform(
+  ForceUpdateResult result, {
+  TargetPlatform? platform,
+  bool? isWeb,
+}) {
+  final web = isWeb ?? kIsWeb;
+  if (web) return '';
+  final target = platform ?? defaultTargetPlatform;
+  switch (target) {
+    case TargetPlatform.android:
+      return result.updateUrlAndroid.trim();
+    case TargetPlatform.iOS:
+      return result.updateUrlIos.trim();
+    default:
+      return '';
+  }
+}
+
+/// The store name used in the "update link is not available" message.
+String updateStoreName({TargetPlatform? platform, bool? isWeb}) {
+  final web = isWeb ?? kIsWeb;
+  if (web) return 'StayServe';
+  final target = platform ?? defaultTargetPlatform;
+  return target == TargetPlatform.iOS ? 'the App Store' : 'the Play Store';
+}
 
 class ForceUpdateResult {
   final bool isUpdateRequired;

@@ -68,9 +68,15 @@ const {
 const { roleChangeRequestEffect } = require(
   path.join(ROOT, 'functions', 'lib', 'roleChangeAccess.js'),
 );
-const { appCheckEnforcementRequested } = require(
-  path.join(ROOT, 'functions', 'lib', 'appCheck.js'),
-);
+const {
+  appCheckEnforcementRequested,
+  parseAppVersion,
+  compareAppVersions,
+  unwrapCallableRequest,
+  minimumRequiredAppVersion,
+  decideClientVersion,
+  assertSupportedClientVersion,
+} = require(path.join(ROOT, 'functions', 'lib', 'appCheck.js'));
 const {
   parsePlatformFeePercentage,
   resolveAgreedTermsFromData,
@@ -836,6 +842,145 @@ check(
   'App Check is enabled by the numeric value',
   appCheckEnforcementRequested('1'),
   true,
+);
+
+// ---------------------------------------------------------------------------
+section('the server-side minimum app version gate');
+
+check('a dotted version is parsed', parseAppVersion('1.0.3'), [1, 0, 3]);
+check(
+  'a leading v and build metadata are ignored',
+  parseAppVersion('v1.0.3+4'),
+  [1, 0, 3],
+);
+check('a missing patch defaults to zero', parseAppVersion('1.2'), [1, 2, 0]);
+check('four components are refused', parseAppVersion('1.0.3.4'), null);
+check('a non-numeric version is refused', parseAppVersion('banana'), null);
+check('a non-string version is refused', parseAppVersion(undefined), null);
+check(
+  'an older client is below the minimum',
+  compareAppVersions('1.0.2', '1.0.3'),
+  -1,
+);
+check('equal versions match', compareAppVersions('1.0.3', '1.0.3'), 0);
+check(
+  'a newer minor version is above an older patch',
+  compareAppVersions('1.1.0', '1.0.9'),
+  1,
+);
+check(
+  'a malformed minimum fails open',
+  compareAppVersions('1.0.2', 'not-a-version'),
+  0,
+);
+
+check(
+  'a raw request without an envelope is passed through',
+  unwrapCallableRequest({ roomId: 'room-1' }),
+  {
+    payload: { roomId: 'room-1' },
+    clientVersion: null,
+    platform: null,
+    wrapped: false,
+  },
+);
+check(
+  'a null raw request stays null',
+  unwrapCallableRequest(null),
+  { payload: null, clientVersion: null, platform: null, wrapped: false },
+);
+check(
+  'the client envelope is stripped and parsed',
+  unwrapCallableRequest({
+    __stayserve: { clientVersion: ' 1.0.3 ', platform: 'iOS' },
+    data: { roomId: 'room-1' },
+  }),
+  {
+    payload: { roomId: 'room-1' },
+    clientVersion: '1.0.3',
+    platform: 'ios',
+    wrapped: true,
+  },
+);
+check(
+  'an envelope with null callable data keeps null',
+  unwrapCallableRequest({
+    __stayserve: { clientVersion: '1.0.3', platform: 'android' },
+    data: null,
+  }),
+  {
+    payload: null,
+    clientVersion: '1.0.3',
+    platform: 'android',
+    wrapped: true,
+  },
+);
+check(
+  'the gate is disabled when no minimum is configured',
+  decideClientVersion(undefined, null, {}),
+  {
+    allowed: true,
+    minimumVersion: null,
+    clientVersion: null,
+    platform: null,
+  },
+);
+check(
+  'a missing version is rejected once a minimum is configured',
+  decideClientVersion(undefined, null, { MIN_APP_VERSION: '1.0.3' }).allowed,
+  false,
+);
+check(
+  'an older client is rejected by the global minimum',
+  decideClientVersion('1.0.2', 'android', { MIN_APP_VERSION: '1.0.3' })
+    .allowed,
+  false,
+);
+check(
+  'a current client is accepted by the global minimum',
+  decideClientVersion('1.0.3', 'android', { MIN_APP_VERSION: '1.0.3' })
+    .allowed,
+  true,
+);
+check(
+  'a platform-specific minimum overrides the global one',
+  decideClientVersion('1.0.2', 'ios', {
+    MIN_APP_VERSION: '1.0.3',
+    MIN_APP_VERSION_IOS: '1.0.2',
+  }).allowed,
+  true,
+);
+check(
+  'another platform still follows the global minimum',
+  decideClientVersion('1.0.2', 'android', {
+    MIN_APP_VERSION: '1.0.3',
+    MIN_APP_VERSION_IOS: '1.0.2',
+  }).allowed,
+  false,
+);
+check(
+  'an invalid minimum configuration is ignored',
+  minimumRequiredAppVersion(null, { MIN_APP_VERSION: 'latest' }),
+  null,
+);
+check(
+  'a raw legacy client cannot be matched to a platform-only minimum',
+  decideClientVersion(null, null, { MIN_APP_VERSION_IOS: '1.0.3' }).allowed,
+  true,
+);
+
+let updateGateErrorCode = null;
+try {
+  assertSupportedClientVersion('1.0.2', 'android', {
+    MIN_APP_VERSION: '1.0.3',
+  });
+} catch (error) {
+  updateGateErrorCode = error.code;
+}
+check(
+  'the assertion throws failed-precondition',
+  updateGateErrorCode,
+  'failed-precondition',
 );
 
 // ---------------------------------------------------------------------------

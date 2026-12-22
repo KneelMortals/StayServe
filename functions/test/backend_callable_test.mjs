@@ -124,6 +124,7 @@ const {
   finalizeRoomLocationPrivacy,
   setClientExactLocationWritesAllowed,
 } = require(path.join(ROOT, 'lib', 'privateLocations.js'));
+const { callableHttps } = require(path.join(ROOT, 'lib', 'appCheck.js'));
 const {
   updateRoomListing,
 } = require(path.join(ROOT, 'lib', 'roomEditing.js'));
@@ -12894,6 +12895,67 @@ async function testAtomicOwnerListingEdit() {
   }
 }
 
+async function testCallableEnvelopeAndVersionGate() {
+  section('callable metadata envelope and server-side minimum version gate');
+  const echo = callableHttps.onCall(async (data) => ({ seen: data }));
+
+  const unwrapped = await echo.run(
+    {
+      __stayserve: { clientVersion: '1.0.3', platform: 'android' },
+      data: { hello: 'world' },
+    },
+    { rawRequest: {} },
+  );
+  check('the client envelope is stripped before the handler', unwrapped, {
+    seen: { hello: 'world' },
+  });
+
+  const legacy = await echo.run({ hello: 'legacy' }, { rawRequest: {} });
+  check(
+    'legacy raw payloads still reach the handler when the gate is off',
+    legacy,
+    { seen: { hello: 'legacy' } },
+  );
+
+  const previous = process.env.MIN_APP_VERSION;
+  process.env.MIN_APP_VERSION = '1.0.3';
+  let oldCode = null;
+  try {
+    await echo.run(
+      {
+        __stayserve: { clientVersion: '1.0.2', platform: 'android' },
+        data: {},
+      },
+      { rawRequest: {} },
+    );
+  } catch (error) {
+    oldCode = error.code;
+  }
+  let current = null;
+  try {
+    current = await echo.run(
+      {
+        __stayserve: { clientVersion: '1.0.3', platform: 'android' },
+        data: { ok: true },
+      },
+      { rawRequest: {} },
+    );
+  } finally {
+    if (previous === undefined) {
+      delete process.env.MIN_APP_VERSION;
+    } else {
+      process.env.MIN_APP_VERSION = previous;
+    }
+  }
+
+  check(
+    'an outdated client is rejected with failed-precondition',
+    oldCode,
+    'failed-precondition',
+  );
+  check('a current client passes the gate', current, { seen: { ok: true } });
+}
+
 async function main() {
   await testPhoneAndGoogleRegistrationIdentities();
   await testUserProfileBootstrapRepairsMalformedFcmDocument();
@@ -13011,6 +13073,7 @@ async function main() {
   await testOwnerAvailabilityReleaseEndsOnlyThisRoomsBookings();
   await testAvailabilityReleaseRejectsUnauthorizedCallers();
   await testAdminAvailabilityReleaseEndsBookings();
+  await testCallableEnvelopeAndVersionGate();
 
   console.log(`\n${pass} passed, ${fail} failed`);
   if (fail) {

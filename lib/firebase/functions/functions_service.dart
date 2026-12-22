@@ -1,5 +1,25 @@
 import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/constants/app_constants.dart';
+
+/// Top-level key of the metadata envelope attached to every callable request.
+///
+/// The functions unwrap this envelope centrally in `functions/src/appCheck.ts`
+/// and compare `clientVersion` with the server-side minimum version. Keeping
+/// the app version out of the user's parameter map means the server callable
+/// still receives null / the exact original payload.
+const String callableEnvelopeKey = '__stayserve';
+
+/// Platform name sent in the callable metadata envelope.
+///
+/// The backend lower-cases it and can apply a platform-specific minimum
+/// version (`MIN_APP_VERSION_ANDROID`, `MIN_APP_VERSION_IOS`, ...).
+String callableClientPlatform() {
+  if (kIsWeb) return 'web';
+  return defaultTargetPlatform.name;
+}
 
 final cloudFunctionsProvider = Provider<FirebaseFunctions>(
   (ref) => FirebaseFunctions.instance,
@@ -23,8 +43,19 @@ class FunctionsService {
     String name, {
     Map<String, dynamic>? parameters,
   }) async {
+    // Every callable carries the app version and platform in a small
+    // envelope. The backend removes it before the callable's own handler
+    // runs, so the handler payload is unchanged while a server-side update
+    // gate can still reject retired client versions.
+    final envelope = <String, dynamic>{
+      callableEnvelopeKey: <String, dynamic>{
+        'clientVersion': AppConstants.appVersion,
+        'platform': callableClientPlatform(),
+      },
+      'data': parameters,
+    };
     final callable = _functions.httpsCallable(name);
-    return await callable.call(parameters);
+    return await callable.call(envelope);
   }
 
   /// Calls a callable and returns its response as a JSON object.

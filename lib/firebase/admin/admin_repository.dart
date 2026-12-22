@@ -12,6 +12,7 @@ import '../../models/room_model.dart';
 import '../../models/join_request_model.dart';
 import '../../models/launch_pincode_config.dart';
 import '../auth/auth_service.dart';
+import '../functions/functions_service.dart';
 
 final adminRepositoryProvider = Provider<AdminRepository>((ref) {
   return AdminRepository(
@@ -123,6 +124,9 @@ class AdminRepository {
     required this._auth,
   });
 
+  /// Uses the same versioned callable envelope as every other repository.
+  late final FunctionsService _callables = FunctionsService(_functions);
+
   // ============ CLOUD FUNCTION HELPERS ============
   //
   // These used to swallow their errors, which meant the admin UI reported
@@ -131,8 +135,10 @@ class AdminRepository {
 
   Future<void> _callRevokeTokens(String uid) async {
     try {
-      final callable = _functions.httpsCallable('revokeUserTokens');
-      await callable.call({'uid': uid});
+      await _callables.callFunction(
+        'revokeUserTokens',
+        parameters: {'uid': uid},
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function revokeUserTokens failed', error: e);
       throw Exception(_readableError(e, 'Could not deactivate the user'));
@@ -141,8 +147,10 @@ class AdminRepository {
 
   Future<void> _callSetUserRole(String uid, UserRole role) async {
     try {
-      final callable = _functions.httpsCallable('setUserRole');
-      await callable.call({'uid': uid, 'role': role.value});
+      await _callables.callFunction(
+        'setUserRole',
+        parameters: {'uid': uid, 'role': role.value},
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function setUserRole failed', error: e);
       throw Exception(_readableError(e, 'Could not change the role'));
@@ -151,8 +159,10 @@ class AdminRepository {
 
   Future<void> _callBanUser(String uid, {String? reason}) async {
     try {
-      final callable = _functions.httpsCallable('banUser');
-      await callable.call({'uid': uid, 'reason': reason});
+      await _callables.callFunction(
+        'banUser',
+        parameters: {'uid': uid, 'reason': reason},
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function banUser failed', error: e);
       throw Exception(_readableError(e, 'Could not ban the user'));
@@ -161,8 +171,7 @@ class AdminRepository {
 
   Future<void> _callUnbanUser(String uid) async {
     try {
-      final callable = _functions.httpsCallable('unbanUser');
-      await callable.call({'uid': uid});
+      await _callables.callFunction('unbanUser', parameters: {'uid': uid});
     } catch (e) {
       AppLogger.warning('Cloud Function unbanUser failed', error: e);
       throw Exception(_readableError(e, 'Could not unban the user'));
@@ -171,8 +180,10 @@ class AdminRepository {
 
   Future<AccountDeletionResult> _callDeleteUser(String uid) async {
     try {
-      final callable = _functions.httpsCallable('deleteUserCompletely');
-      final response = await callable.call({'uid': uid});
+      final response = await _callables.callFunction(
+        'deleteUserCompletely',
+        parameters: {'uid': uid},
+      );
       final raw = response.data;
       if (raw is! Map) {
         throw Exception('The deletion response was invalid');
@@ -192,8 +203,10 @@ class AdminRepository {
   /// immediately, so nobody can use it while the clock is running.
   Future<void> scheduleUserDeletion(String uid, {int days = 7}) async {
     try {
-      final callable = _functions.httpsCallable('scheduleUserDeletion');
-      await callable.call({'uid': uid, 'days': days});
+      await _callables.callFunction(
+        'scheduleUserDeletion',
+        parameters: {'uid': uid, 'days': days},
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function scheduleUserDeletion failed', error: e);
       throw Exception(
@@ -205,8 +218,10 @@ class AdminRepository {
   /// Cancels a scheduled deletion and re-enables the account.
   Future<void> cancelUserDeletion(String uid) async {
     try {
-      final callable = _functions.httpsCallable('cancelUserDeletion');
-      await callable.call({'uid': uid});
+      await _callables.callFunction(
+        'cancelUserDeletion',
+        parameters: {'uid': uid},
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function cancelUserDeletion failed', error: e);
       throw Exception(
@@ -430,8 +445,10 @@ class AdminRepository {
 
   Future<void> updateRoomStatus(String roomId, RoomStatus status) async {
     try {
-      final callable = _functions.httpsCallable('adminSetRoomListingStatus');
-      await callable.call({'roomId': roomId, 'status': status.value});
+      await _callables.callFunction(
+        'adminSetRoomListingStatus',
+        parameters: {'roomId': roomId, 'status': status.value},
+      );
     } catch (e) {
       AppLogger.warning(
         'Cloud Function adminSetRoomListingStatus failed',
@@ -443,8 +460,10 @@ class AdminRepository {
 
   Future<void> deleteRoom(String roomId) async {
     try {
-      final callable = _functions.httpsCallable('deleteRoomListing');
-      await callable.call({'roomId': roomId});
+      await _callables.callFunction(
+        'deleteRoomListing',
+        parameters: {'roomId': roomId},
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function deleteRoomListing failed', error: e);
       throw Exception(_readableError(e, 'Could not delete the room'));
@@ -584,12 +603,14 @@ class AdminRepository {
     String? rejectionReason,
   }) async {
     try {
-      final callable = _functions.httpsCallable('adminReviewRequest');
-      await callable.call({
-        'requestId': requestId,
-        'approve': approve,
-        'rejectionReason': rejectionReason,
-      });
+      await _callables.callFunction(
+        'adminReviewRequest',
+        parameters: {
+          'requestId': requestId,
+          'approve': approve,
+          'rejectionReason': rejectionReason,
+        },
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function adminReviewRequest failed', error: e);
       throw Exception(_readableError(e, 'Could not review the request'));
@@ -603,11 +624,14 @@ class AdminRepository {
   /// request cannot be cancelled underneath a submitted payment.
   Future<void> cancelJoinRequest(String requestId, {String? reason}) async {
     try {
-      final callable = _functions.httpsCallable('cancelJoinRequest');
-      await callable.call({
-        'requestId': requestId,
-        if (reason != null && reason.trim().isNotEmpty) 'reason': reason.trim(),
-      });
+      await _callables.callFunction(
+        'cancelJoinRequest',
+        parameters: {
+          'requestId': requestId,
+          if (reason != null && reason.trim().isNotEmpty)
+            'reason': reason.trim(),
+        },
+      );
     } catch (e) {
       AppLogger.warning('Cloud Function cancelJoinRequest failed', error: e);
       throw Exception(
@@ -852,8 +876,10 @@ class AdminRepository {
   /// `task` is either `cleanNotifications` or `archiveRooms`.
   Future<String> runMaintenanceTask(String task) async {
     try {
-      final callable = _functions.httpsCallable('runMaintenanceTask');
-      final result = await callable.call({'task': task});
+      final result = await _callables.callFunction(
+        'runMaintenanceTask',
+        parameters: {'task': task},
+      );
       final data = Map<String, dynamic>.from(result.data as Map);
       return data['message']?.toString() ?? 'Done';
     } catch (e) {

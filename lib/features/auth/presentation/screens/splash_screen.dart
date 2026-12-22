@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -906,25 +907,24 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     // was still in flight. A dialog that arrives after the app has moved on
     // must not block the page the user is on.
     if (_hasLeftSplash) return;
-    showDialog(
+    showDialog<void>(
       context: context,
-      barrierDismissible: !result.isForceUpdate,
-      builder: (context) => AlertDialog(
-        title: Text(
-          result.isForceUpdate ? 'Update Required' : 'Update Available',
-        ),
-        content: Text(result.message),
-        actions: [
-          if (!result.isForceUpdate)
+      // A forced update is a hard gate: tapping outside must not dismiss it,
+      // and neither must the Android system back button. `PopScope` handles
+      // the back button; `barrierDismissible` handles the barrier tap.
+      barrierDismissible: false,
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Update Required'),
+          content: Text(result.message),
+          actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Later'),
+              onPressed: () => _launchUpdateUrl(result),
+              child: const Text('Update Now'),
             ),
-          TextButton(
-            onPressed: () => _launchUpdateUrl(result),
-            child: Text(result.isForceUpdate ? 'Update Now' : 'Update'),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -969,20 +969,31 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
     );
   }
 
+  String _updateLinkUnavailableMessage() {
+    if (kIsWeb) {
+      return 'The update link is not available. Please reload StayServe to '
+          'get the latest version.';
+    }
+    return 'The update link is not available. Please update StayServe from '
+        '${updateStoreName()}.';
+  }
+
+  String _updateLinkFailedMessage() {
+    if (kIsWeb) {
+      return 'Could not open the update link. Please reload StayServe to '
+          'get the latest version.';
+    }
+    return 'Could not open the update link. Please update StayServe from '
+        '${updateStoreName()}.';
+  }
+
   Future<void> _launchUpdateUrl(ForceUpdateResult result) async {
-    final url = result.updateUrlAndroid.isNotEmpty
-        ? result.updateUrlAndroid
-        : result.updateUrlIos;
+    final url = updateUrlForPlatform(result);
 
     if (url.isEmpty) {
-      // There is no link to open — the user would sit in front of the
-      // dialog and wait for an update that never starts.
-      if (mounted) {
-        _showSnack(
-          'The update link is not available. Please update StayServe from '
-          'the Play Store.',
-        );
-      }
+      // There is no link for this platform — never send an iPhone to the
+      // Play Store or an Android phone to the App Store.
+      _showSnack(_updateLinkUnavailableMessage());
       return;
     }
 
@@ -994,18 +1005,12 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
       if (!opened && mounted) {
         // The device has no app that can open the link (or the user
         // cancelled). Without this the dialog looked like a dead end.
-        _showSnack(
-          'Could not open the update link. Please update StayServe from the '
-          'Play Store.',
-        );
+        _showSnack(_updateLinkFailedMessage());
       }
     } catch (e) {
       AppLogger.warning('Could not open the update link', error: e);
       if (mounted) {
-        _showSnack(
-          'Could not open the update link. Please update StayServe from the '
-          'Play Store.',
-        );
+        _showSnack(_updateLinkFailedMessage());
       }
     }
   }
