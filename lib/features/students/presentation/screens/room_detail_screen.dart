@@ -1274,111 +1274,121 @@ class _BookingDialogState extends ConsumerState<_BookingDialog> {
     final feePercentage = settings.feePercentage;
     final platformFee = room.monthlyRent * (feePercentage / 100);
 
-    return AlertDialog(
-      title: const Text('Request to book'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Room: ${room.title}', style: theme.textTheme.titleMedium),
-            Text(
-              'Location: ${room.location.shortAddress}',
-              style: theme.textTheme.bodyMedium,
-            ),
-            const SizedBox(height: AppSpacing.md),
-            Row(
-              children: [
-                Text('Monthly Rent: ', style: theme.textTheme.bodyMedium),
-                Text(
-                  AppFormatters.formatCurrency(room.monthlyRent),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: theme.colorScheme.primary,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Row(
-              children: [
-                Text(
-                  '${feePercentage.toStringAsFixed(0)}% Platform Fee: ',
-                  style: theme.textTheme.bodyMedium,
-                ),
-                Text(
-                  AppFormatters.formatCurrency(platformFee),
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Row(
-              children: [
-                Text('Security Deposit: ', style: theme.textTheme.bodyMedium),
-                Text(
-                  AppFormatters.formatCurrency(room.securityDeposit),
-                  style: theme.textTheme.bodyMedium,
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            Container(
-              padding: const EdgeInsets.all(AppSpacing.md),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.primaryContainer,
-                borderRadius: BorderRadius.circular(AppBorderRadius.md),
+    // While the request is on its way the dialog must not be dismissed:
+    // closing it with the back button or the barrier would leave the
+    // completion callback without a dialog and the navigation below would
+    // pop the room page instead.
+    return PopScope(
+      canPop: !_isProcessing,
+      child: AlertDialog(
+        title: const Text('Request to book'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Room: ${room.title}', style: theme.textTheme.titleMedium),
+              Text(
+                'Location: ${room.location.shortAddress}',
+                style: theme.textTheme.bodyMedium,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(height: AppSpacing.md),
+              Row(
                 children: [
-                  Text('How booking works:', style: theme.textTheme.labelLarge),
-                  const SizedBox(height: AppSpacing.xs),
+                  Text('Monthly Rent: ', style: theme.textTheme.bodyMedium),
                   Text(
-                    '• You send a request — nothing is charged right now',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    '• The owner reviews and approves your request',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    '• You then pay the ${feePercentage.toStringAsFixed(0)}% platform fee '
-                    '(${AppFormatters.formatCurrency(platformFee)}) via UPI to ${AppConstants.platformUpiName}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    '• UPI: ${AppConstants.platformUpiVpa}',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                  Text(
-                    '• The room is activated once our team verifies the payment',
-                    style: theme.textTheme.bodySmall,
+                    AppFormatters.formatCurrency(room.monthlyRent),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                    ),
                   ),
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  Text(
+                    '${feePercentage.toStringAsFixed(0)}% Platform Fee: ',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  Text(
+                    AppFormatters.formatCurrency(platformFee),
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  Text('Security Deposit: ', style: theme.textTheme.bodyMedium),
+                  Text(
+                    AppFormatters.formatCurrency(room.securityDeposit),
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.primaryContainer,
+                  borderRadius: BorderRadius.circular(AppBorderRadius.md),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'How booking works:',
+                      style: theme.textTheme.labelLarge,
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      '• You send a request — nothing is charged right now',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    Text(
+                      '• The owner reviews and approves your request',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    Text(
+                      '• You then pay the ${feePercentage.toStringAsFixed(0)}% platform fee '
+                      '(${AppFormatters.formatCurrency(platformFee)}) via UPI to ${AppConstants.platformUpiName}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    Text(
+                      '• UPI: ${AppConstants.platformUpiVpa}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    Text(
+                      '• The room is activated once our team verifies the payment',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: _isProcessing ? null : () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: _isProcessing ? null : () => _processBooking(),
+            child: _isProcessing
+                ? const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Text('Send Request'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _isProcessing ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _isProcessing ? null : () => _processBooking(),
-          child: _isProcessing
-              ? const SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Text('Send Request'),
-        ),
-      ],
     );
   }
 
@@ -1405,6 +1415,11 @@ class _BookingDialogState extends ConsumerState<_BookingDialog> {
       // then turns the button into "Cancel booking". The id of the request
       // comes with it, so the button can cancel it right away — the stream
       // of the requests needs a moment to deliver it.
+      //
+      // The route below this dialog must never be popped by a late answer:
+      // if the dialog was removed (for example because the whole page went
+      // away), simply drop the result.
+      if (!mounted) return;
       navigator.pop(_BookingOutcome.created(request.requestId));
     } catch (e) {
       if (!mounted) return;

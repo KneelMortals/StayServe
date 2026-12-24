@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
@@ -64,10 +66,16 @@ class _FakeJoinRequestRepository extends StudentJoinRequestRepository {
   /// When this is set, the creation fails with this message.
   String? createError;
 
+  /// When set, the creation waits for this gate before it answers.
+  Completer<void>? createGate;
+
   @override
   Future<JoinRequestModel> createJoinRequest({required String roomId}) async {
     called = true;
     requestedRoomId = roomId;
+
+    final gate = createGate;
+    if (gate != null) await gate.future;
 
     final error = createError;
     if (error != null) throw Exception(error);
@@ -466,6 +474,52 @@ void main() {
     expect(find.textContaining('Request failed'), findsOneWidget);
     expect(find.widgetWithText(AppButton, 'Cancel booking'), findsNothing);
     expect(joinRequests.cancelledRequestId, isNull);
+  });
+
+  testWidgets('the booking dialog cannot be dismissed while the request is '
+      'still in flight and a late answer never pops the room page', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    final joinRequests = _FakeJoinRequestRepository()..createGate = gate;
+    final studentRepository = _FakeStudentRepository();
+    final user = MockUser(uid: 'student-1', email: 'student@example.com');
+
+    await _pumpRoom(
+      tester,
+      joinRequests: joinRequests,
+      studentRepository: studentRepository,
+      user: user,
+    );
+
+    final requestButton = find.widgetWithText(AppButton, 'Request to Book');
+    await tester.ensureVisible(requestButton);
+    await tester.pumpAndSettle();
+    await tester.tap(requestButton);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Send Request'));
+    await tester.pump();
+    expect(find.text('Request to book'), findsOneWidget);
+
+    // The Android back button must not close the dialog mid-request.
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.text('Request to book'), findsOneWidget);
+
+    // Neither must a tap on the barrier outside the dialog.
+    await tester.tapAt(const Offset(4, 4));
+    await tester.pump();
+    expect(find.text('Request to book'), findsOneWidget);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    // The result still closes the dialog — and only the dialog. The room page
+    // stays on screen and shows the new request.
+    expect(find.text('Request to book'), findsNothing);
+    expect(find.text('Test room'), findsWidgets);
+    expect(find.widgetWithText(AppButton, 'Cancel booking'), findsOneWidget);
   });
 
   testWidgets('a second request does not produce the error of the server', (
