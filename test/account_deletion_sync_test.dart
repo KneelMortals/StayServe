@@ -78,9 +78,6 @@ class _ControllableAuthRepository implements AuthRepository {
   }) async {}
 
   @override
-  Future<void> createUserProfile(UserModel user) async {}
-
-  @override
   Future<UserModel?> getUserProfile(String uid) async => null;
 
   @override

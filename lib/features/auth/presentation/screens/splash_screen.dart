@@ -276,6 +276,10 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   void _retryStartup() {
     if (_isInitializing) return;
+    // The update/maintenance check is cached by its provider. A retry has to
+    // re-run it, otherwise a maintenance notice or a startup failure stays
+    // stuck forever without restarting the app.
+    ref.invalidate(forceUpdateCheckProvider);
     _updateStatus('Retrying...');
     _initializeApp();
   }
@@ -953,18 +957,27 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
   void _showMaintenanceDialog(String message) {
     if (_hasLeftSplash) return;
-    showDialog(
+    showDialog<void>(
       context: context,
+      // Maintenance is a hard gate: tapping outside or pressing the Android
+      // system back button must not dismiss the dialog and leave the user
+      // stranded on a splash screen with no way to retry.
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        title: const Text('Under Maintenance'),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('OK'),
-          ),
-        ],
+      builder: (dialogContext) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('Under Maintenance'),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(dialogContext);
+                _retryStartup();
+              },
+              child: const Text('OK'),
+            ),
+          ],
+        ),
       ),
     );
   }

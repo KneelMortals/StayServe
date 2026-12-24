@@ -336,24 +336,27 @@ export async function deleteProfilePictureObjects(uid: string): Promise<void> {
 }
 
 /**
- * Deletes the profile pictures of one account except the given object.
+ * Deletes the picture which was published before the current one.
  *
- * Two devices may upload a picture at the same time. The profile keeps the
- * URL which was written last; the object of the other upload would stay in
- * the bucket forever without this sweep.
+ * Only the URL which the profile transaction replaced is deleted, and only
+ * when it still points at an object of this account. A broad sweep of the
+ * account prefix would race with a concurrent upload: an in-flight upload
+ * could be deleted just before it publishes its own URL. Deleting the exact
+ * replaced object keeps the published picture intact in every ordering; an
+ * unreferenced object left by a truly concurrent upload is swept when the
+ * account is deleted.
  */
-async function deleteOtherProfilePictureObjects(
+async function deleteReplacedProfilePictureObject(
   uid: string,
+  previousUrl: string,
   keepPath: string,
 ): Promise<void> {
+  const trimmed = String(previousUrl || '').trim();
+  if (!trimmed || !isOwnProfilePictureUrl(trimmed, uid)) return;
+  const objectPath = profilePictureObjectPathOf(trimmed);
+  if (!objectPath || objectPath === keepPath) return;
   const bucket = storage.getStorage().bucket(PROFILE_PICTURE_BUCKET);
-  const [files] = await bucket.getFiles({
-    prefix: `${PROFILE_PICTURE_PREFIX}/${uid}/`,
-  });
-  for (const file of files) {
-    if (file.name === keepPath) continue;
-    await file.delete({ ignoreNotFound: true });
-  }
+  await bucket.file(objectPath).delete({ ignoreNotFound: true });
 }
 
 /**
@@ -494,15 +497,38 @@ export async function importGoogleProfilePicture(
     return null;
   }
 
-  // The account may have been deleted while the picture was downloaded.
+  // The account may have been deleted, or the user may have chosen or
+  // removed a picture, while this one was being downloaded. The transaction
+  // re-checks the live profile so an in-flight import never overwrites the
+  // user's own choice.
+  let published = false;
+  let previousImageUrl = '';
   try {
-    await userRef.update({
-      profileImage: url,
-      profileImageUpdatedAt: firestore.FieldValue.serverTimestamp(),
-      profileImageSource: 'google',
-      updatedAt: firestore.FieldValue.serverTimestamp(),
+    published = await db.runTransaction(async (transaction) => {
+      const currentSnapshot = await transaction.get(userRef);
+      if (!currentSnapshot.exists) return false;
+      const currentUrl = String(currentSnapshot.get('profileImage') || '').trim();
+      const currentSource = String(
+        currentSnapshot.get('profileImageSource') || '',
+      ).trim();
+      if (currentSource === 'upload' || currentSource === 'removed') {
+        return false;
+      }
+      if (currentUrl && currentSource !== 'google') return false;
+      previousImageUrl = currentUrl;
+      transaction.update(userRef, {
+        profileImage: url,
+        profileImageUpdatedAt: firestore.FieldValue.serverTimestamp(),
+        profileImageSource: 'google',
+        updatedAt: firestore.FieldValue.serverTimestamp(),
+      });
+      return true;
     });
   } catch (error) {
+    await file.delete({ ignoreNotFound: true }).catch(() => undefined);
+    return null;
+  }
+  if (!published) {
     await file.delete({ ignoreNotFound: true }).catch(() => undefined);
     return null;
   }
@@ -519,13 +545,14 @@ export async function importGoogleProfilePicture(
     );
   }
 
-  // The picture of the Google account changed: the object of the older
-  // picture would stay in the bucket forever without this sweep. A picture
-  // which the user chose by hand is never touched — such an account is not
-  // imported at all.
-  await deleteOtherProfilePictureObjects(uid, objectPath).catch((error) => {
-    console.error('Could not remove the replaced Google picture:', error);
-  });
+  // The picture of the Google account changed: only the object which the
+  // profile transaction replaced is removed. A picture which the user chose
+  // by hand is never owned by the server and is never touched.
+  await deleteReplacedProfilePictureObject(uid, previousImageUrl, objectPath).catch(
+    (error) => {
+      console.error('Could not remove the replaced Google picture:', error);
+    },
+  );
 
   return url;
 }
@@ -595,6 +622,7 @@ export const uploadProfilePicture = callableHttps.onCall(async (data, context) =
     url = await storage.getDownloadURL(file);
   } catch (error) {
     console.error('Could not create the profile-picture download URL:', error);
+    await file.delete({ ignoreNotFound: true }).catch(() => undefined);
     throw new functions.https.HttpsError(
       'internal',
       'The profile picture could not be prepared. Try again.',
@@ -605,6 +633,7 @@ export const uploadProfilePicture = callableHttps.onCall(async (data, context) =
   // external picture a user linked by hand — is never published and never
   // deleted by the server.
   if (!url.includes(downloadToken) || !isOwnProfilePictureUrl(url, uid)) {
+    await file.delete({ ignoreNotFound: true }).catch(() => undefined);
     throw new functions.https.HttpsError(
       'internal',
       'The profile-picture storage URL was not trusted.',
@@ -613,29 +642,44 @@ export const uploadProfilePicture = callableHttps.onCall(async (data, context) =
 
   // The profile is published **after** the object exists, so the picture is
   // never broken. The account is checked once more: an account which was
-  // deleted while the bytes were transferred must not keep the object.
+  // deleted while the bytes were transferred must not keep the object. The
+  // transaction reads the replaced URL atomically with the update, so the
+  // cleanup below can never touch a concurrently published picture.
+  let previousImageUrl = '';
   try {
     await assertActiveAccount(uid);
-    await userRef.update({
-      profileImage: url,
-      profileImageUpdatedAt: firestore.FieldValue.serverTimestamp(),
-      profileImageSource: 'upload',
-      updatedAt: firestore.FieldValue.serverTimestamp(),
+    await db.runTransaction(async (transaction) => {
+      const snapshot = await transaction.get(userRef);
+      if (!snapshot.exists) {
+        throw new functions.https.HttpsError(
+          'failed-precondition',
+          'Your account profile is no longer available.',
+        );
+      }
+      previousImageUrl = String(snapshot.get('profileImage') || '').trim();
+      transaction.update(userRef, {
+        profileImage: url,
+        profileImageUpdatedAt: firestore.FieldValue.serverTimestamp(),
+        profileImageSource: 'upload',
+        updatedAt: firestore.FieldValue.serverTimestamp(),
+      });
     });
   } catch (error) {
     await file.delete({ ignoreNotFound: true }).catch(() => undefined);
     throw error;
   }
 
-  // The replaced picture and the object of a concurrent upload are removed.
-  // A failure is not fatal: the picture is already published, and the
-  // account deletion sweeps the whole prefix anyway.
+  // The replaced picture is removed. A failure is not fatal: the picture is
+  // already published, and the account deletion sweeps the whole prefix
+  // anyway.
   //
   // A picture which points somewhere else — an external URL a user linked
   // by hand — is not owned by the server and is therefore never deleted.
-  await deleteOtherProfilePictureObjects(uid, objectPath).catch((error) => {
-    console.error('Could not remove the replaced profile picture:', error);
-  });
+  await deleteReplacedProfilePictureObject(uid, previousImageUrl, objectPath).catch(
+    (error) => {
+      console.error('Could not remove the replaced profile picture:', error);
+    },
+  );
 
   // The Auth record carries the picture as well, so the other Firebase
   // surfaces show the same picture. A failure here does not affect the

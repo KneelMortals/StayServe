@@ -142,7 +142,7 @@ class _PlatformFeeSheetState extends ConsumerState<PlatformFeeSheet> {
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = e.toString());
+      setState(() => _error = PaymentService.readableLaunchFailure(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

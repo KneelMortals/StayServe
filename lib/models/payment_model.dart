@@ -109,12 +109,6 @@ class PaymentModel {
     };
   }
 
-  /// Whether the money has been confirmed by an admin.
-  bool get isVerified => status == PaymentStatus.verified;
-
-  /// Whether the payment is waiting for an admin to look at it.
-  bool get isAwaitingVerification => status == PaymentStatus.submitted;
-
   bool get isRejected => status == PaymentStatus.rejected;
 }
 

@@ -19,12 +19,6 @@ bool motionAllowed(BuildContext context) {
 /// moves when it opens.
 const Curve softEase = Curves.easeOutCubic;
 
-/// The curve of a movement which overshoots a little and comes back.
-///
-/// It is used for the parts which are pressed: a button which is squashed
-/// springs back a little further than it was.
-const Curve springEase = Curves.easeOutBack;
-
 /// The duration of a movement which reacts to a finger.
 const Duration quickMotion = Duration(milliseconds: 180);
 

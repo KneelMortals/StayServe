@@ -97,21 +97,6 @@ export const PLATFORM_UPI_NAME = process.env.PLATFORM_UPI_NAME || 'StayServe';
  */
 export type FeePayer = 'student' | 'owner';
 
-export async function resolveFeePayer(): Promise<FeePayer> {
-  try {
-    const snapshot = await db.collection('settings').doc('platform').get();
-    const value = snapshot.get('feePayer');
-    if (value === 'student' || value === 'owner') return value;
-  } catch (error) {
-    console.error('Failed to read the platform fee payer:', error);
-    throw new functions.https.HttpsError(
-      'failed-precondition',
-      'The platform fee settings could not be read. Please try again.',
-    );
-  }
-  return 'owner';
-}
-
 /**
  * Resolves the platform fee percentage.
  *

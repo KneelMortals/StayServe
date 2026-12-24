@@ -341,6 +341,13 @@ final authSessionProvider = StreamProvider<AuthSession?>((ref) {
 
     profileSubscription = profileStreamFactory(user.uid).listen(
       (profile) {
+        // A cancelled subscription can still deliver an event which was
+        // already in flight. Ignore it when the account signed out and in
+        // again while this callback was pending.
+        if (authSessionGeneration != sessionGeneration ||
+            activeUid != user.uid) {
+          return;
+        }
         if (profile != null) knownProfileUid = user.uid;
         emitSession(user, profile);
 
@@ -361,6 +368,10 @@ final authSessionProvider = StreamProvider<AuthSession?>((ref) {
         }
       },
       onError: (Object error, StackTrace stack) {
+        if (authSessionGeneration != sessionGeneration ||
+            activeUid != user.uid) {
+          return;
+        }
         // A profile read error must not kill the auth stream. Keep the
         // session alive with an empty profile; the next Firestore snapshot
         // can still provide the role.
@@ -448,9 +459,6 @@ class ProfileMutationStatus {
   final Map<int, ProfileMutationOperation> _operations;
 
   bool get isBusy => _operations.isNotEmpty;
-
-  ProfileMutationOperation? get currentOperation =>
-      _operations.values.isEmpty ? null : _operations.values.last;
 }
 
 /// Coordinates profile mutations without putting their result in the shared

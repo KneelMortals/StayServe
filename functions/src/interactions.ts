@@ -202,23 +202,6 @@ function pairBlockStateFromSnapshots(
       };
 }
 
-/** Reads the block documents for a pair outside a transaction. */
-export async function readPairBlockState(
-  firstUserId: string,
-  secondUserId: string,
-): Promise<PairBlockState> {
-  const sortedIds = normalizedInteractionPair(firstUserId, secondUserId);
-  const [firstSnapshot, secondSnapshot] = await Promise.all([
-    blockedUserRef(sortedIds[0], sortedIds[1]).get(),
-    blockedUserRef(sortedIds[1], sortedIds[0]).get(),
-  ]);
-  const firstBlockedSecond = firstSnapshot.exists;
-  const secondBlockedFirst = secondSnapshot.exists;
-  return sortedIds[0] === firstUserId
-    ? { firstBlockedSecond, secondBlockedFirst }
-    : { firstBlockedSecond: secondBlockedFirst, secondBlockedFirst: firstBlockedSecond };
-}
-
 /** Refuses a protected operation when either side has blocked the other. */
 export function assertPairIsNotBlocked(state: PairBlockState): void {
   if (!pairIsEffectivelyBlocked(state)) return;
@@ -916,8 +899,6 @@ export const getConversationInteractionDetails = callableHttps.onCall(
       const participantIds = participantIdsFromConversation(
         conversation.participantIds,
       );
-      const isSupportConversation =
-        conversation.conversationType === 'adminSupport';
       const usesOpaqueAdmin =
         String(conversation.adminId || '').trim() === ADMIN_SUPPORT_IDENTITY;
       const supportOperationMatches = adminSupportOperationMatches(
@@ -1164,9 +1145,6 @@ export const getConversationInteractionDetails = callableHttps.onCall(
         expectedPeerRole,
         'The other participant is no longer available for this conversation.',
       );
-      const peerRole = String(peerSnapshot.get('role') || '')
-        .trim()
-        .toLowerCase();
       const callerIsLiveStudent = isLiveStudentAccount(callerSnapshot);
       const callerIsLiveOwner = isLiveOwnerAccount(callerSnapshot);
       if (!callerIsLiveStudent && !callerIsLiveOwner) {

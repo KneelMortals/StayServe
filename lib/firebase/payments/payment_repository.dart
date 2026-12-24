@@ -1,5 +1,4 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/constants/app_constants.dart';
@@ -14,7 +13,6 @@ import '../functions/functions_service.dart';
 final paymentRepositoryProvider = Provider<PaymentRepository>((ref) {
   return PaymentRepository(
     firestore: ref.watch(firestoreProvider),
-    auth: ref.watch(firebaseAuthProvider),
     functions: ref.watch(functionsServiceProvider),
   );
 });
@@ -108,16 +106,9 @@ class UpiPaymentIntent {
 /// never mark a payment as paid on its own.
 class PaymentRepository {
   final FirebaseFirestore _firestore;
-  final FirebaseAuth _auth;
   final FunctionsService _functions;
 
-  PaymentRepository({
-    required this._firestore,
-    required this._auth,
-    required this._functions,
-  });
-
-  String? get _uid => _auth.currentUser?.uid;
+  PaymentRepository({required this._firestore, required this._functions});
 
   /// Asks the server for a UPI intent for the given join request.
   ///
@@ -222,30 +213,6 @@ class PaymentRepository {
       query = query.where('status', isEqualTo: status.value);
     }
     return query
-        .orderBy('submittedAt', descending: true)
-        .snapshots()
-        .map(_toPayments);
-  }
-
-  /// Payments the current student has submitted.
-  Stream<List<PaymentModel>> watchStudentPayments() {
-    final uid = _uid;
-    if (uid == null) return Stream.value([]);
-    return _firestore
-        .collection('payments')
-        .where('studentId', isEqualTo: uid)
-        .orderBy('submittedAt', descending: true)
-        .snapshots()
-        .map(_toPayments);
-  }
-
-  /// Payments made towards the current owner's rooms.
-  Stream<List<PaymentModel>> watchOwnerPayments() {
-    final uid = _uid;
-    if (uid == null) return Stream.value([]);
-    return _firestore
-        .collection('payments')
-        .where('ownerId', isEqualTo: uid)
         .orderBy('submittedAt', descending: true)
         .snapshots()
         .map(_toPayments);

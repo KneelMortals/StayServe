@@ -627,6 +627,7 @@ class _RoomFormState extends ConsumerState<RoomForm> {
         imageQuality: AppConstants.imageCompressionQuality,
         maxWidth: 1600,
       );
+      if (!mounted) return;
       if (images.isEmpty) return;
 
       final room = _existingImages.length + _newImages.length;

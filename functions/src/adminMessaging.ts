@@ -5,7 +5,6 @@ import * as crypto from 'crypto';
 import { callableHttps } from './appCheck';
 import {
   assertLiveAdmin,
-  assertLiveVerifiedPhone,
   canActAsAdmin,
 } from './accounts';
 import {

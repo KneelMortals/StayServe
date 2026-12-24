@@ -292,8 +292,6 @@ class JoinRequestModel {
   }
 
   bool get isPending => status == JoinRequestStatus.pending;
-  bool get isStudentConfirmed => status == JoinRequestStatus.studentConfirmed;
-  bool get isOwnerConfirmed => status == JoinRequestStatus.ownerConfirmed;
   bool get isAdminReviewed => status == JoinRequestStatus.adminReviewed;
   bool get isRejected => status == JoinRequestStatus.rejected;
   bool get isCancelled => status == JoinRequestStatus.cancelled;
@@ -358,8 +356,6 @@ class JoinRequestModel {
 
   double get commissionAmount =>
       monthlyRentAtJoin * commissionPercentageAtJoin / 100;
-
-  JoinRequestModel copyWithUpdatedAt() => copyWith(updatedAt: DateTime.now());
 }
 
 class CommissionInvoiceModel {
@@ -477,26 +473,7 @@ class CommissionInvoiceModel {
 
   bool get isPending => status == InvoiceStatus.pending;
   bool get isPaid => status == InvoiceStatus.paid;
-  bool get isOverdue => status == InvoiceStatus.overdue;
   bool get isCancelled => status == InvoiceStatus.cancelled;
-
-  CommissionInvoiceModel copyWithUpdatedAt() =>
-      copyWith(updatedAt: DateTime.now());
-}
-
-class TimestampConverter {
-  const TimestampConverter();
-
-  DateTime fromJson(Timestamp timestamp) => timestamp.toDate();
-  Timestamp toJson(DateTime date) => Timestamp.fromDate(date);
-}
-
-class TimestampConverterNullable {
-  const TimestampConverterNullable();
-
-  DateTime? fromJson(Timestamp? timestamp) => timestamp?.toDate();
-  Timestamp? toJson(DateTime? date) =>
-      date != null ? Timestamp.fromDate(date) : null;
 }
 
 /// Reads a Firestore timestamp (or ISO string) into a [DateTime] without

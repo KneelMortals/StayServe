@@ -773,7 +773,6 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
     }
 
     if (approve) {
-      const studentId = String(request.studentId || '');
       const roomId = String(request.roomId || '').trim();
       if (!isValidMonthlyRent(request.monthlyRentAtJoin)) {
         throw new functions.https.HttpsError(

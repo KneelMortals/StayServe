@@ -289,8 +289,6 @@ class UserModel {
   /// needs a server-confirmed verified phone before accessing the service.
   bool get canUseServices =>
       isActive && registrationCompleted && (isAdmin || phoneVerified);
-
-  UserModel copyWithUpdatedAt() => copyWith(updatedAt: DateTime.now());
 }
 
 class BankDetails {
@@ -343,19 +341,6 @@ class BankDetails {
       ifscCode: ifscCode ?? this.ifscCode,
     );
   }
-}
-
-class TimestampConverter {
-  const TimestampConverter();
-  DateTime fromJson(Timestamp timestamp) => timestamp.toDate();
-  Timestamp toJson(DateTime date) => Timestamp.fromDate(date);
-}
-
-class TimestampConverterNullable {
-  const TimestampConverterNullable();
-  DateTime? fromJson(Timestamp? timestamp) => timestamp?.toDate();
-  Timestamp? toJson(DateTime? date) =>
-      date != null ? Timestamp.fromDate(date) : null;
 }
 
 /// Reads a Firestore timestamp (or ISO string) into a [DateTime].

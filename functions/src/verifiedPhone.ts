@@ -1,5 +1,4 @@
 import * as firestore from 'firebase-admin/firestore';
-import type { UserRecord } from 'firebase-admin/auth';
 
 // Creates the default Firebase app before this module opens Firestore —
 // see the comment in `./firebase.ts`.
@@ -63,21 +62,6 @@ export function phoneProviderTokenFacts(
   const phone = String(claims.phone_number || '').trim();
   if (!phone) return null;
   return { phone };
-}
-
-/** The phone number of the live `phone` provider in Firebase Auth. */
-export function livePhoneProviderNumber(user: {
-  providerData?: Array<{ providerId?: string | null; phoneNumber?: string | null }>;
-}): string {
-  const providers = Array.isArray(user?.providerData) ? user.providerData : [];
-  for (const provider of providers) {
-    if (String(provider?.providerId || '').trim().toLowerCase() !== 'phone') {
-      continue;
-    }
-    const phone = String(provider?.phoneNumber || '').trim();
-    if (phone) return phone;
-  }
-  return '';
 }
 
 /**
@@ -213,17 +197,4 @@ export async function clearPhoneVerificationProof(uid: string): Promise<void> {
   } catch (error) {
     console.error(`Could not clear the phone-verification proof of ${uid}:`, error);
   }
-}
-
-/**
- * The verified phone of a live Auth record, using the durable proof.
- *
- * A missing proof document is not an error: the account may never have
- * completed the phone challenge.
- */
-export async function liveVerifiedPhone(
-  user: UserRecord,
-): Promise<string> {
-  const proofPhone = await readPhoneVerificationProof(user.uid);
-  return verifiedPhoneForUser(user, proofPhone);
 }

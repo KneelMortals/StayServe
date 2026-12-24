@@ -36,66 +36,12 @@ class AppConstants {
       'Platform fees are charged only after a student joins a room, and a '
       'booking is confirmed once the payment has been verified.';
 
-  static const int defaultPageSize = 20;
   static const int maxImageSize = 5 * 1024 * 1024; // 5MB
   static const int imageCompressionQuality = 80;
   static const int maxImagesPerRoom = 10;
 
   static const Duration debounceDuration = Duration(milliseconds: 300);
   static const Duration animationDuration = Duration(milliseconds: 250);
-
-  static const List<String> indianStates = [
-    'Andhra Pradesh',
-    'Arunachal Pradesh',
-    'Assam',
-    'Bihar',
-    'Chhattisgarh',
-    'Goa',
-    'Gujarat',
-    'Haryana',
-    'Himachal Pradesh',
-    'Jharkhand',
-    'Karnataka',
-    'Kerala',
-    'Madhya Pradesh',
-    'Maharashtra',
-    'Manipur',
-    'Meghalaya',
-    'Mizoram',
-    'Nagaland',
-    'Odisha',
-    'Punjab',
-    'Rajasthan',
-    'Sikkim',
-    'Tamil Nadu',
-    'Telangana',
-    'Tripura',
-    'Uttar Pradesh',
-    'Uttarakhand',
-    'West Bengal',
-    'Andaman and Nicobar Islands',
-    'Chandigarh',
-    'Dadra and Nagar Haveli and Daman and Diu',
-    'Delhi',
-    'Jammu and Kashmir',
-    'Ladakh',
-    'Lakshadweep',
-    'Puducherry',
-  ];
-
-  static const List<String> roomTypes = [
-    'single',
-    'double',
-    'triple',
-    'shared',
-  ];
-  static const List<String> furnishingTypes = ['unfurnished', 'semi', 'fully'];
-  static const List<String> genderPreferences = ['male', 'female', 'any'];
-  static const List<String> roomStatuses = [
-    'available',
-    'occupied',
-    'inactive',
-  ];
 
   static const List<String> amenities = [
     'WiFi',

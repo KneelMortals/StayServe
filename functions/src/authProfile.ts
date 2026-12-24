@@ -1088,6 +1088,11 @@ export const syncAuthProfile = callableHttps.onCall(async (_data, context) => {
       (!currentPhoneVerified || currentPhone !== phone)
     ) {
       updates.phoneVerifiedAt = firestore.FieldValue.serverTimestamp();
+    } else if (
+      !phoneVerified &&
+      (currentPhoneVerified || profile.phoneVerifiedAt != null)
+    ) {
+      updates.phoneVerifiedAt = null;
     }
 
     transaction.set(userRef, updates, { merge: true });

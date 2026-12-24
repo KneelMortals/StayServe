@@ -9156,6 +9156,11 @@ async function testAuthProfileSyncAndEmailLink() {
     (await db.collection('users').doc('sync-user').get()).get('phone'),
     null,
   );
+  check(
+    'an unlinked phone no longer carries a verification timestamp',
+    (await db.collection('users').doc('sync-user').get()).get('phoneVerifiedAt'),
+    null,
+  );
 
   // Restore the phone for the separate email-linking regression below.
   authState.phoneNumber = '+919876543211';

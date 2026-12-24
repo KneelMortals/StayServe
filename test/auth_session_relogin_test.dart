@@ -59,9 +59,6 @@ class _ControllableAuthRepository implements AuthRepository {
   }) async {}
 
   @override
-  Future<void> createUserProfile(UserModel user) async {}
-
-  @override
   Future<UserModel?> getUserProfile(String uid) async => null;
 
   @override
@@ -105,16 +102,83 @@ class _NoopRegistrar extends PushNotificationRegistrar {
   Future<void> unregister(String uid) async {}
 }
 
-UserModel _profile(String uid, {UserRole role = UserRole.student}) {
+UserModel _profile(
+  String uid, {
+  UserRole role = UserRole.student,
+  bool isActive = true,
+}) {
   final now = DateTime.utc(2026, 1, 1);
   return UserModel(
     uid: uid,
     name: 'Test User',
     email: '$uid@example.com',
     role: role,
+    isActive: isActive,
     createdAt: now,
     updatedAt: now,
   );
+}
+
+/// A profile stream whose callbacks can still be invoked after cancellation.
+///
+/// A real Firestore stream normally stops delivering events as soon as its
+/// subscription is cancelled, but an event which already entered the event
+/// queue models the race this regression test protects against.
+class _InFlightProfileStream extends Stream<UserModel?> {
+  final List<void Function(UserModel?)?> _dataListeners = [];
+  final List<Function?> _errorListeners = [];
+
+  @override
+  StreamSubscription<UserModel?> listen(
+    void Function(UserModel? event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    _dataListeners.add(onData);
+    _errorListeners.add(onError);
+    return _IgnoringCancelSubscription();
+  }
+
+  void emitData(UserModel? profile) {
+    for (final listener in List.of(_dataListeners)) {
+      listener?.call(profile);
+    }
+  }
+
+  void emitError(Object error, StackTrace stackTrace) {
+    for (final listener in List.of(_errorListeners)) {
+      listener?.call(error, stackTrace);
+    }
+  }
+}
+
+class _IgnoringCancelSubscription implements StreamSubscription<UserModel?> {
+  @override
+  Future<void> cancel() async {}
+
+  @override
+  void onData(void Function(UserModel? data)? handleData) {}
+
+  @override
+  void onError(Function? handleError) {}
+
+  @override
+  void onDone(void Function()? handleDone) {}
+
+  @override
+  void pause([Future<void>? resumeSignal]) {}
+
+  @override
+  void resume() {}
+
+  @override
+  bool get isPaused => false;
+
+  @override
+  Future<E> asFuture<E>([E? futureValue]) {
+    throw UnimplementedError('asFuture is not used by this test');
+  }
 }
 
 void main() {
@@ -249,6 +313,83 @@ void main() {
       authEvents.add(null);
       await pumpEventQueue();
       expect(observed.last, isNull);
+    },
+  );
+
+  test(
+    'profile events from the previous session of the same account are ignored',
+    () async {
+      final authEvents = StreamController<User?>.broadcast();
+      final firstProfile = _InFlightProfileStream();
+      final secondProfile = _InFlightProfileStream();
+      var profileSubscriptions = 0;
+      final removed = <String>[];
+
+      final container = ProviderContainer(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(
+            _ControllableAuthRepository(authEvents.stream),
+          ),
+          userProfileStreamProvider.overrideWithValue((uid) {
+            profileSubscriptions++;
+            return profileSubscriptions == 1 ? firstProfile : secondProfile;
+          }),
+          authSessionUserChangedProvider.overrideWithValue((_) async {}),
+          pushNotificationRegistrarProvider.overrideWithValue(_NoopRegistrar()),
+          authSessionRemovedProvider.overrideWithValue(
+            (uid) async => removed.add(uid),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        container.dispose();
+        await authEvents.close();
+      });
+
+      final observed = <AuthSession?>[];
+      final subscription = container.listen(authSessionProvider, (
+        previous,
+        next,
+      ) {
+        if (next.hasValue) observed.add(next.value);
+      }, fireImmediately: true);
+      addTearDown(subscription.close);
+
+      final user = MockUser(uid: 'same-user', email: 'same-user@example.com');
+
+      authEvents.add(user);
+      await pumpEventQueue();
+      firstProfile.emitData(_profile(user.uid));
+      await pumpEventQueue();
+      expect(observed.last?.role, UserRole.student);
+
+      // Sign out and sign back in as the same account.
+      authEvents.add(null);
+      await pumpEventQueue();
+      expect(observed.last, isNull);
+
+      authEvents.add(user);
+      await pumpEventQueue();
+      secondProfile.emitData(_profile(user.uid, role: UserRole.owner));
+      await pumpEventQueue();
+      expect(profileSubscriptions, 2);
+      expect(observed.last?.role, UserRole.owner);
+      final countBeforeStaleEvents = observed.length;
+
+      // An already in-flight event of the cancelled subscription arrives.
+      // The uid is the same as the live session, so only the session
+      // generation distinguishes it.
+      firstProfile.emitData(_profile(user.uid, isActive: false));
+      firstProfile.emitError(
+        StateError('old profile read failed'),
+        StackTrace.current,
+      );
+      await pumpEventQueue();
+
+      expect(observed.length, countBeforeStaleEvents);
+      expect(observed.last?.role, UserRole.owner);
+      expect(observed.last?.profile?.isActive, isTrue);
+      expect(removed, isEmpty);
     },
   );
 }

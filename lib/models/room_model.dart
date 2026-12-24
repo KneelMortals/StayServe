@@ -341,14 +341,6 @@ class RoomModel {
       homeName: homeName ?? this.homeName,
     );
   }
-
-  RoomModel copyWithUpdatedAt() => copyWith(updatedAt: DateTime.now());
-}
-
-class TimestampConverter {
-  const TimestampConverter();
-  DateTime fromJson(Timestamp timestamp) => timestamp.toDate();
-  Timestamp toJson(DateTime date) => Timestamp.fromDate(date);
 }
 
 /// Reads a Firestore timestamp (or ISO string) into a [DateTime] without
@@ -361,11 +353,4 @@ DateTime _toDate(dynamic value) {
     if (parsed != null) return parsed;
   }
   return DateTime.fromMillisecondsSinceEpoch(0);
-}
-
-class TimestampConverterNullable {
-  const TimestampConverterNullable();
-  DateTime? fromJson(Timestamp? timestamp) => timestamp?.toDate();
-  Timestamp? toJson(DateTime? date) =>
-      date == null ? null : Timestamp.fromDate(date);
 }

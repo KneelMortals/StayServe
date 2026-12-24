@@ -159,16 +159,6 @@ class MessagingService {
       rethrow;
     }
   }
-
-  // Local notification handling
-  Future<void> showLocalNotification({
-    required String title,
-    required String body,
-    Map<String, String>? data,
-  }) async {
-    // This would use flutter_local_notifications for in-app display
-    // Implementation depends on the local notification package
-  }
 }
 
 /// The final failure of a best-effort token cleanup.

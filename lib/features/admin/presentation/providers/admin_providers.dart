@@ -73,10 +73,6 @@ final adminRecentRequestsProvider =
       return ref.watch(adminRepositoryProvider).watchRecentRequests(limit: 4);
     });
 
-final adminStatsFutureProvider = FutureProvider<AdminStats>((ref) {
-  return ref.watch(adminRepositoryProvider).getStats();
-});
-
 final adminCommissionPercentageProvider = FutureProvider<double>((ref) {
   return ref.watch(adminRepositoryProvider).getCommissionPercentage();
 });

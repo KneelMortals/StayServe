@@ -164,12 +164,6 @@ class LocationService {
     await prefs.setString(_pincodeKey, pincode);
   }
 
-  /// Clear stored pincode
-  Future<void> clearPincode() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_pincodeKey);
-  }
-
   /// The last location the app knew about.
   ///
   /// It is cached so the distances in the search results are still shown
@@ -294,20 +288,6 @@ class LocationService {
     }
   }
 
-  /// Whether the location permission has been denied *permanently*.
-  ///
-  /// In that case the system dialog is not shown again — the user has to
-  /// enable the permission in the system settings, so the app offers a
-  /// shortcut to them.
-  Future<bool> isPermissionDeniedForever() async {
-    try {
-      return await Geolocator.checkPermission() ==
-          LocationPermission.deniedForever;
-    } catch (_) {
-      return false;
-    }
-  }
-
   /// Opens the system settings page of the app.
   Future<bool> openAppSettings() async {
     try {
@@ -326,63 +306,6 @@ class LocationService {
       AppLogger.warning('Could not open the location settings', error: e);
       return false;
     }
-  }
-
-  /// Get pincode from coordinates using reverse geocoding
-  Future<String?> getPincodeFromPosition(Position position) async {
-    final geocoding = _geocoding;
-    if (geocoding == null) {
-      AppLogger.info(
-        'A pincode cannot be derived without native reverse geocoding',
-      );
-      return null;
-    }
-
-    try {
-      // The timeout is essential — see [geocodingTimeout].
-      final placemarks = await geocoding
-          .placemarkFromCoordinates(position.latitude, position.longitude)
-          .timeout(geocodingTimeout);
-
-      if (placemarks.isNotEmpty) {
-        final place = placemarks.first;
-        // Indian pincode is typically in postalCode or subAdministrativeArea
-        return place.postalCode ?? place.subAdministrativeArea;
-      }
-    } on TimeoutException {
-      AppLogger.warning('Geocoding timed out', error: null);
-    } catch (e) {
-      AppLogger.warning('Geocoding error', error: e);
-    }
-    return null;
-  }
-
-  /// Get pincode from address string (fallback)
-  Future<String?> getPincodeFromAddress(String address) async {
-    final geocoding = _geocoding;
-    if (geocoding == null) return null;
-
-    try {
-      final locations = await geocoding
-          .locationFromAddress(address)
-          .timeout(geocodingTimeout);
-      if (locations.isNotEmpty) {
-        final placemarks = await geocoding
-            .placemarkFromCoordinates(
-              locations.first.latitude,
-              locations.first.longitude,
-            )
-            .timeout(geocodingTimeout);
-        if (placemarks.isNotEmpty) {
-          return placemarks.first.postalCode;
-        }
-      }
-    } on TimeoutException {
-      AppLogger.warning('Address geocoding timed out', error: null);
-    } catch (e) {
-      AppLogger.warning('Address geocoding error', error: e);
-    }
-    return null;
   }
 
   /// Resolves the coordinates into a human readable place.
@@ -498,38 +421,6 @@ class LocationService {
     }
   }
 
-  /// Full flow: get permission -> get location -> get pincode -> store
-  ///
-  /// The whole flow is wrapped in a timeout. The splash screen waits for
-  /// this future — without the timeout a device without a GPS fix or
-  /// without a working network would leave the user staring at the splash
-  /// screen forever, with no way into the app.
-  Future<LocationResult> getUserPincode() async {
-    final hasAsked = await hasAskedForPermission();
-
-    if (!hasAsked) {
-      await setPermissionAsked();
-    }
-
-    try {
-      return await _resolvePincode().timeout(overallTimeout);
-    } on TimeoutException {
-      AppLogger.warning('The location lookup timed out', error: null);
-      return LocationResult(
-        success: false,
-        pincode: null,
-        error: 'Unable to get location. Please enable location services.',
-      );
-    } catch (e) {
-      AppLogger.warning('The location lookup failed', error: e);
-      return LocationResult(
-        success: false,
-        pincode: null,
-        error: 'Unable to get location. Please enable location services.',
-      );
-    }
-  }
-
   /// The full location lookup, including the coordinates and the address.
   ///
   /// This is what the splash screen uses: it needs the pincode for the
@@ -556,29 +447,6 @@ class LocationService {
         error: 'Unable to get location. Please enable location services.',
       );
     }
-  }
-
-  Future<LocationResult> _resolvePincode() async {
-    final position = await getCurrentPosition();
-    if (position == null) {
-      return LocationResult(
-        success: false,
-        pincode: null,
-        error: 'Unable to get location. Please enable location services.',
-      );
-    }
-
-    final pincode = await getPincodeFromPosition(position);
-    if (pincode == null || pincode.isEmpty) {
-      return LocationResult(
-        success: false,
-        pincode: null,
-        error: 'Could not determine your area. Please try again.',
-      );
-    }
-
-    await storePincode(pincode);
-    return LocationResult(success: true, pincode: pincode);
   }
 
   Future<UserLocationResult> _resolveLocation() async {
@@ -650,15 +518,6 @@ class LocationService {
 
   static Map<String, dynamic> _decodeJson(String raw) =>
       (jsonDecode(raw) as Map).cast<String, dynamic>();
-}
-
-/// The outcome of a pincode lookup.
-class LocationResult {
-  final bool success;
-  final String? pincode;
-  final String? error;
-
-  LocationResult({required this.success, this.pincode, this.error});
 }
 
 /// The outcome of a full location lookup.

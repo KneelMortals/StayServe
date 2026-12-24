@@ -72,23 +72,6 @@ class AppValidators {
     return null;
   }
 
-  /// The mobile number is mandatory — an account always has a verified
-  /// phone number attached to it.
-  ///
-  /// Only used when phone verification is switched on; while SMS
-  /// verification is disabled the number is optional, so use
-  /// [validatePhone] instead.
-  static String? validatePhoneRequired(String? value) {
-    if (value == null || value.trim().isEmpty) {
-      return 'Phone number is required';
-    }
-    final phoneRegex = RegExp(r'^[+]?[0-9]{10,15}$');
-    if (!phoneRegex.hasMatch(value.trim())) {
-      return 'Enter a valid phone number';
-    }
-    return null;
-  }
-
   static String? validateMinValue(String? value, double min, String fieldName) {
     if (value == null || value.trim().isEmpty) {
       return '$fieldName is required';
@@ -126,19 +109,6 @@ class AppValidators {
     }
     return null;
   }
-
-  static String? validateUrl(String? value) {
-    if (value == null || value.trim().isEmpty) {
-      return null; // Optional
-    }
-    final urlRegex = RegExp(
-      r'^(https?:\/\/)?([\da-z\.-]+)\.([a-z\.]{2,6})([\/\w \.-]*)*\/?$',
-    );
-    if (!urlRegex.hasMatch(value.trim())) {
-      return 'Enter a valid URL';
-    }
-    return null;
-  }
 }
 
 class AppFormatters {
@@ -161,11 +131,6 @@ class AppFormatters {
       decimalDigits: 2,
     );
     return formatter.format(amount);
-  }
-
-  static String formatNumber(num number) {
-    final formatter = NumberFormat('#,##0');
-    return formatter.format(number);
   }
 
   static String formatDate(DateTime date, {String pattern = 'dd MMM yyyy'}) {
@@ -197,12 +162,6 @@ class AppFormatters {
       return 'Just now';
     }
   }
-
-  static String formatFileSize(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
 }
 
 class AppHelpers {
@@ -223,21 +182,6 @@ class AppHelpers {
         .toUpperCase();
   }
 
-  static String generateConversationId(String userId1, String userId2) {
-    final sorted = [userId1, userId2]..sort();
-    return '${sorted[0]}_${sorted[1]}';
-  }
-
-  static bool isValidUpiId(String upiId) {
-    final upiRegex = RegExp(r'^[\w.-]+@[\w.-]+$');
-    return upiRegex.hasMatch(upiId);
-  }
-
-  static String maskPhone(String phone) {
-    if (phone.length < 4) return phone;
-    return '${phone.substring(0, phone.length - 4)}****';
-  }
-
   static String maskEmail(String email) {
     final trimmed = email.trim();
     final parts = trimmed.split('@');
@@ -248,31 +192,4 @@ class AppHelpers {
     if (name.length == 1) return '*@${parts[1]}';
     return '${name[0]}${'*' * (name.length - 1)}@${parts[1]}';
   }
-}
-
-extension StringExtensions on String {
-  String get capitalize =>
-      isEmpty ? this : '${this[0].toUpperCase()}${substring(1).toLowerCase()}';
-
-  String get titleCase => split(' ').map((word) => word.capitalize).join(' ');
-
-  bool get isValidEmail =>
-      RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(this);
-
-  String get removeHtmlTags => replaceAll(RegExp(r'<[^>]*>'), '');
-
-  String truncate(int maxLength, {String suffix = '...'}) {
-    if (length <= maxLength) return this;
-    return '${substring(0, maxLength - suffix.length)}$suffix';
-  }
-}
-
-extension DateTimeExtensions on DateTime {
-  DateTime get startOfDay => DateTime(year, month, day);
-  DateTime get endOfDay => DateTime(year, month, day, 23, 59, 59, 999);
-  DateTime get startOfWeek => subtract(Duration(days: weekday - 1)).startOfDay;
-  DateTime get endOfWeek =>
-      add(Duration(days: DateTime.daysPerWeek - weekday)).endOfDay;
-  DateTime get startOfMonth => DateTime(year, month, 1);
-  DateTime get endOfMonth => DateTime(year, month + 1, 0, 23, 59, 59, 999);
 }

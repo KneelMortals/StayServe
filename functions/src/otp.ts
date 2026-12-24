@@ -792,7 +792,7 @@ export const verifyOtp = callableHttps.onCall(async (data, context) => {
           }
 
           const attempts = counterValue(record.attempts);
-          if (attempts > MAX_VERIFY_ATTEMPTS) {
+          if (attempts >= MAX_VERIFY_ATTEMPTS) {
             return { kind: 'too-many-attempts', attempts };
           }
 

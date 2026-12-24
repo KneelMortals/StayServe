@@ -21,20 +21,12 @@ class InvoiceRepository {
         .doc(invoiceId)
         .snapshots()
         .map((snapshot) {
-      if (!snapshot.exists) return null;
-      try {
-        return CommissionInvoiceModel.fromJson(snapshot.data()!);
-      } catch (_) {
-        return null;
-      }
-    });
-  }
-
-  /// Watches the room an invoice refers to.
-  Stream<Map<String, dynamic>?> watchInvoiceRoom(String roomId) {
-    return _firestore.collection('rooms').doc(roomId).snapshots().map((snapshot) {
-      if (!snapshot.exists) return null;
-      return snapshot.data();
-    });
+          if (!snapshot.exists) return null;
+          try {
+            return CommissionInvoiceModel.fromJson(snapshot.data()!);
+          } catch (_) {
+            return null;
+          }
+        });
   }
 }

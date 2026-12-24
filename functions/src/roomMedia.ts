@@ -1791,7 +1791,6 @@ export const discardRoomPhotoUpload = callableHttps.onCall(
       );
     }
 
-    const roomDocuments = roomListingDocuments(roomId);
     const ownerRef = db.collection('users').doc(ownerId);
     const operationRef = db
       .collection('roomPhotoUploadOperations')
@@ -2034,7 +2033,6 @@ export async function cleanupExpiredRoomPhotoUploads(): Promise<{
         .collection('roomPhotoUploadQuotas')
         .doc(quotaDocumentId(ownerId));
       const roomQuotaRef = db.collection('roomPhotoRoomQuotas').doc(roomId);
-      const roomDocuments = roomListingDocuments(roomId);
 
       let keep = false;
       let keepAsReferenced = false;

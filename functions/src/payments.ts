@@ -15,7 +15,6 @@ import {
   isValidFeePercentage,
   platformFeeFor,
   resolveAgreedTermsFromData,
-  resolveFeePayer,
   resolveFeePercentage,
 } from './platform';
 import {
@@ -23,10 +22,8 @@ import {
   rejectedPaymentBookingStatus,
   buildPaymentSubmissionRecord,
   buildPaymentSubmissionRequestUpdates,
-  commissionFor,
   isActiveBookingStatus,
   roomStatusAfterOccupancyChange,
-  INVOICE_PREFIX,
   ActivatableRequest,
 } from './bookings';
 import {
@@ -1058,7 +1055,7 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
   // The transaction re-reads the payment, so the second decision is
   // refused: only one of them may commit.
   // ---------------------------------------------------------------------
-  const { request, amount, activated } = await db.runTransaction(async (transaction) => {
+  const { request, amount } = await db.runTransaction(async (transaction) => {
     // The caller's live administrator role is checked in the same
     // transaction as the payment decision. A concurrent demotion or ban
     // therefore serializes with this verification.

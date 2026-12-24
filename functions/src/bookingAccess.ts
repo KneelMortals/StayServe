@@ -273,34 +273,6 @@ export function canStudentCancelBooking(
 }
 
 /**
- * The join request of `studentId` for `roomId` in a state in which the owner
- * has accepted it — `null` when there is none.
- *
- * The query is constrained to the two parties, so it only ever returns the
- * requests of the student themselves.
- */
-export async function findOwnerAcceptedRequest(
-  studentId: string,
-  roomId: string,
-): Promise<{ requestId: string; data: Record<string, any> } | null> {
-  const snapshot = await db
-    .collection('joinRequests')
-    .where('roomId', '==', roomId)
-    .where('studentId', '==', studentId)
-    .where('status', 'in', OWNER_ACCEPTED_STATUSES)
-    .limit(1)
-    .get();
-
-  if (snapshot.empty) return null;
-
-  const doc = snapshot.docs[0];
-  return {
-    requestId: doc.id,
-    data: doc.data() as Record<string, any>,
-  };
-}
-
-/**
  * The name of a user — used to show who wrote a review.
  */
 export async function displayNameOf(uid: string): Promise<string> {

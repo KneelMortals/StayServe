@@ -1,4 +1,3 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/services.dart';
@@ -213,11 +212,6 @@ class PaymentService {
   /// Payee name shown in the UPI app.
   static const String platformUpiName = AppConstants.platformUpiName;
 
-  /// Copy shown in the payment sheets, e.g.
-  /// `shauryaprataprai461-2@oksbi (StayServe platform)`.
-  static String get platformUpiLabel =>
-      '$platformUpiVpa ($platformUpiName platform)';
-
   PaymentService();
 
   /// Opens the UPI app for the server-issued [uri].
@@ -319,37 +313,6 @@ class PaymentService {
   Future<void> copyToClipboard(String text) async {
     await Clipboard.setData(ClipboardData(text: text));
   }
-
-  /// Get list of common UPI apps for user guidance.
-  static List<UpiApp> getPopularUpiApps() {
-    return [
-      UpiApp(
-        name: 'Google Pay',
-        packageName: 'com.google.android.apps.nbu.paisa.user',
-        icon: Icons.payment,
-      ),
-      UpiApp(
-        name: 'PhonePe',
-        packageName: 'com.phonepe.app',
-        icon: Icons.phone_android,
-      ),
-      UpiApp(
-        name: 'Paytm',
-        packageName: 'net.one97.paytm',
-        icon: Icons.account_balance_wallet,
-      ),
-      UpiApp(
-        name: 'BHIM',
-        packageName: 'in.org.npci.bhimapp',
-        icon: Icons.security,
-      ),
-      UpiApp(
-        name: 'Amazon Pay',
-        packageName: 'in.amazon.mShop.android.shopping',
-        icon: Icons.shopping_cart,
-      ),
-    ];
-  }
 }
 
 /// Result of a UPI payment attempt.
@@ -372,13 +335,4 @@ class UpiPaymentResult {
     : success = false,
       transactionRef = null,
       message = null;
-}
-
-/// UPI App info.
-class UpiApp {
-  final String name;
-  final String packageName;
-  final IconData icon;
-
-  UpiApp({required this.name, required this.packageName, required this.icon});
 }

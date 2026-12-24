@@ -941,15 +941,6 @@ class AdminRepository {
           return const LaunchPincodeConfig();
         });
   }
-
-  /// Whether the service may be used from [pincode].
-  ///
-  /// The comparison normalises the pincode, so "560 001" and "560001" are
-  /// treated as the same area.
-  Future<bool> isPincodeAllowed(String pincode) async {
-    final config = await getLaunchPincodeConfig();
-    return config.allows(pincode);
-  }
 }
 
 class AdminStats {

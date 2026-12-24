@@ -439,31 +439,6 @@ class AuthRepository {
     }
   }
 
-  /// Writes the **self-service** part of an existing Firestore profile.
-  ///
-  /// Profiles are created by the server's Auth trigger and completed by the
-  /// registration callable. This legacy method remains for callers which
-  /// already have a server-created profile, but it deliberately uses
-  /// `update` so it can never create a partial client profile.
-  @Deprecated(
-    'Profiles are server-owned; use updateUserProfile for an existing profile',
-  )
-  Future<void> createUserProfile(UserModel user) async {
-    await _firestore.collection('users').doc(user.uid).update({
-      'uid': user.uid,
-      'name': user.name,
-      // `phone`, `email`, their verification flags and the provider list
-      // are server-owned. They are copied from signed Firebase Auth claims
-      // and must never be written by this client method.
-      //
-      // The profile picture is server-owned as well: it is uploaded through
-      // the `uploadProfilePicture` callable, which writes the object into the
-      // trusted bucket and publishes the URL itself.
-      'pincode': user.pincode,
-      'updatedAt': FieldValue.serverTimestamp(),
-    });
-  }
-
   Future<UserModel?> getUserProfile(String uid) async {
     final doc = await _firestore.collection('users').doc(uid).get();
     if (!doc.exists) return null;

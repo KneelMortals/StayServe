@@ -281,6 +281,65 @@ void main() {
         debugDefaultTargetPlatformOverride = null;
       },
     );
+
+    testWidgets(
+      'the maintenance dialog blocks back and barrier, and OK retries startup',
+      (tester) async {
+        var checks = 0;
+        final maintenance = ForceUpdateResult(
+          isUpdateRequired: false,
+          isForceUpdate: false,
+          currentVersion: '1.0.3',
+          latestVersion: '1.0.3',
+          minVersion: '1.0.0',
+          message: '',
+          updateUrlAndroid: '',
+          updateUrlIos: '',
+          maintenanceMode: true,
+          maintenanceMessage: 'Back in a few minutes.',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              authRepositoryProvider.overrideWithValue(FakeAuthRepository()),
+              authStateProvider.overrideWith((ref) => Stream.value(null)),
+              forceUpdateCheckProvider.overrideWith((ref) async {
+                checks++;
+                return checks == 1 ? maintenance : _forceUpdateResult();
+              }),
+              adminRepositoryProvider.overrideWithValue(FakeAdminRepository()),
+              locationServiceProvider.overrideWithValue(FakeLocationService()),
+            ],
+            child: const MaterialApp(home: SplashScreen()),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(find.text('Under Maintenance'), findsOneWidget);
+        expect(find.text('Back in a few minutes.'), findsOneWidget);
+
+        // Tapping outside the dialog.
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Under Maintenance'), findsOneWidget);
+
+        // The Android system back button.
+        await tester.binding.handlePopRoute();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('Under Maintenance'), findsOneWidget);
+
+        // OK dismisses the dialog and starts a fresh start-up attempt.
+        await tester.tap(find.text('OK'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        expect(checks, 2);
+        expect(find.text('Under Maintenance'), findsNothing);
+        expect(find.text('Update Required'), findsOneWidget);
+      },
+    );
   });
 
   group('callables carry the versioned client envelope', () {

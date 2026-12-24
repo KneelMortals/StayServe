@@ -2141,7 +2141,6 @@ export const deleteRoomListing = callableHttps.onCall(
     }
 
     await assertLiveOwnerOrAdmin(uid);
-    const roomDocuments = roomListingDocuments(roomId);
     const tombstoneRef = db
       .collection('roomDeletionTombstones')
       .doc(roomId);

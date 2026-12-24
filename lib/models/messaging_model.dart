@@ -360,8 +360,6 @@ class MessageModel {
   }
 
   bool get isRead => readAt != null;
-  bool get isImage => type == MessageType.image;
-  bool get isContactShare => type == MessageType.contactShare;
 
   /// Whether this message carries the server-owned administrator badge.
   ///

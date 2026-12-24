@@ -15,13 +15,11 @@ import { callableHttps } from './appCheck';
 import {
   readRoomListingPair,
   resolveRoomListing,
-  roomListingDocuments,
 } from './roomListings';
 import {
   ExactRoomLocation,
   configuredRoomLocationStage,
   coarsePublicRoomLocation,
-  coarseRoomCoordinate,
   exactRoomLocationsMatch,
   hasCompleteExactRoomLocation,
   normalizeExactRoomLocation,
@@ -94,14 +92,6 @@ export function readRoomLocationPrivacyConfigFromData(
     finalized: data.finalized === true,
     finalizedAtMillis: timestampMillis(data.finalizedAt),
   };
-}
-
-/** Reads the server-owned location-privacy controls. */
-export async function readRoomLocationPrivacyConfig(): Promise<RoomLocationPrivacyConfig> {
-  const snapshot = await locationPrivacyConfigRef.get();
-  return readRoomLocationPrivacyConfigFromData(
-    snapshot.data() as Record<string, any> | undefined,
-  );
 }
 
 /**
@@ -194,18 +184,6 @@ export function readPrivateRoomLocationFromData(
   };
 }
 
-/** Reads the private location document of a room. */
-export async function readPrivateRoomLocation(
-  roomId: string,
-): Promise<PrivateRoomLocation | null> {
-  const snapshot = await db.collection('roomPrivate').doc(roomId).get();
-  if (!snapshot.exists) return null;
-
-  return readPrivateRoomLocationFromData(
-    snapshot.data() as Record<string, any> | undefined,
-  );
-}
-
 /**
  * The public-location patch for one exact location.
  *
@@ -218,8 +196,6 @@ export function publicLocationPatch(
   stage: ReturnType<typeof configuredRoomLocationStage>,
   locationRevision: string,
 ): Record<string, unknown> {
-  const coarseLatitude = coarseRoomCoordinate(location.latitude);
-  const coarseLongitude = coarseRoomCoordinate(location.longitude);
   const geoCell = roomGeoCell(location);
 
   if (stage === 'dual') {
@@ -281,7 +257,6 @@ export const setRoomPrivateLocation = callableHttps.onCall(
     const location = readOwnerLocationInput(
       (data || {}) as Record<string, any>,
     );
-    const roomDocuments = roomListingDocuments(roomId);
     const privateRef = db.collection('roomPrivate').doc(roomId);
     const userRef = db.collection('users').doc(uid);
     let stage = configuredRoomLocationStage();

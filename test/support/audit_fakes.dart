@@ -370,11 +370,7 @@ class FakeNotificationsRepository extends NotificationsRepository {
 /// The repository of the payments.
 class FakePaymentRepository extends PaymentRepository {
   FakePaymentRepository()
-    : super(
-        firestore: FakeFirestore(),
-        auth: MockFirebaseAuth(),
-        functions: FakeFunctionsService(),
-      );
+    : super(firestore: FakeFirestore(), functions: FakeFunctionsService());
 
   @override
   Future<UpiPaymentIntent> createPaymentIntent({
@@ -586,9 +582,6 @@ class FakeAuthRepository implements AuthRepository {
 
   @override
   Future<void> updateUserProfile(String uid, Map<String, dynamic> data) async {}
-
-  @override
-  Future<void> createUserProfile(UserModel user) async {}
 
   @override
   Future<void> updateFCMToken(String uid, String token) async {}

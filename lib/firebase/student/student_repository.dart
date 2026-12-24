@@ -230,17 +230,6 @@ class StudentRepository {
     });
   }
 
-  /// Rooms the student has successfully joined.
-  ///
-  /// A room counts as joined once its join request reached the
-  /// `adminReviewed` state. The legacy `admin_reviewed` spelling is
-  /// accepted by [JoinRequestModel] as well.
-  Stream<List<RoomModel>> watchJoinedRooms() {
-    final uid = _uid;
-    if (uid == null) return Stream.value([]);
-    return watchJoinedRoomsForUid(uid);
-  }
-
   /// Watches the joined rooms of [uid].
   ///
   /// The uid is passed in explicitly so the Riverpod provider can depend

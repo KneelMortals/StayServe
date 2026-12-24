@@ -1,35 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'theme_controller.dart';
-
 class AppColors {
   static const Color primary = Color(0xFF2E7D32);
-  static const Color primaryLight = Color(0xFF4CAF50);
   static const Color primaryDark = Color(0xFF1B5E20);
   static const Color secondary = Color(0xFF1565C0);
-  static const Color secondaryLight = Color(0xFF1976D2);
   static const Color secondaryDark = Color(0xFF0D47A1);
 
   static const Color surface = Color(0xFFFFFFFF);
   static const Color background = Color(0xFFF5F5F5);
   static const Color error = Color(0xFFC62828);
-  static const Color errorLight = Color(0xFFEF5350);
   static const Color success = Color(0xFF2E7D32);
   static const Color warning = Color(0xFFF57F17);
   static const Color info = Color(0xFF1565C0);
 
   static const Color textPrimary = Color(0xFF212121);
   static const Color textSecondary = Color(0xFF757575);
-  static const Color textDisabled = Color(0xFFBDBDBD);
   static const Color textOnPrimary = Color(0xFFFFFFFF);
   static const Color textOnSecondary = Color(0xFFFFFFFF);
-  static const Color textOnSurface = Color(0xFF212121);
-  static const Color textOnBackground = Color(0xFF212121);
   static const Color textOnError = Color(0xFFFFFFFF);
 
-  static const Color divider = Color(0xFFE0E0E0);
-  static const Color border = Color(0xFFBDBDBD);
   static const Color shadow = Color(0x1A000000);
 
   // ---------------------------------------------------------------------------
@@ -59,24 +49,6 @@ class AppColors {
   /// pure white card.
   static const Color label = Color(0xFF000000);
   static const Color labelDark = Color(0xFFFFFFFF);
-
-  static const Color chipBackground = Color(0xFFE8F5E9);
-  static const Color chipText = Color(0xFF2E7D32);
-
-  static const Color onlineIndicator = Color(0xFF4CAF50);
-  static const Color offlineIndicator = Color(0xFF9E9E9E);
-
-  // ---------------------------------------------------------------------------
-  // Dark-mode counterparts
-  // ---------------------------------------------------------------------------
-  // The light values above are baked into a couple of widgets that predate the
-  // theme switch. These dark counterparts let those widgets pick a sensible
-  // colour for the current brightness without hard-coding "is it dark?".
-  static const Color darkSurface = Color(0xFF121212);
-  static const Color darkBackground = Color(0xFF0E0E0E);
-  static const Color darkTextPrimary = Color(0xFFE8E8E8);
-  static const Color darkTextSecondary = Color(0xFFB0B0B0);
-  static const Color darkDivider = Color(0xFF2E2E2E);
 }
 
 class AppTextStyles {
@@ -198,15 +170,6 @@ class AppShadows {
       color: AppColors.shadow,
       offset: Offset(0, 2),
       blurRadius: 8,
-      spreadRadius: 0,
-    ),
-  ];
-
-  static const List<BoxShadow> level3 = [
-    BoxShadow(
-      color: AppColors.shadow,
-      offset: Offset(0, 4),
-      blurRadius: 16,
       spreadRadius: 0,
     ),
   ];
@@ -576,25 +539,4 @@ final lightThemeProvider = Provider<ThemeData>((ref) {
 
 final darkThemeProvider = Provider<ThemeData>((ref) {
   return buildAppTheme(Brightness.dark);
-});
-
-/// The theme that matches the currently selected [ThemeMode].
-///
-/// Kept for screens that want a single theme object; the app itself passes
-/// [lightThemeProvider] and [darkThemeProvider] to `MaterialApp.router`
-/// together with the theme mode, so the platform can switch by itself.
-final themeProvider = Provider<ThemeData>((ref) {
-  final mode = ref.watch(themeModeProvider);
-  switch (mode) {
-    case ThemeMode.dark:
-      return ref.watch(darkThemeProvider);
-    case ThemeMode.light:
-      return ref.watch(lightThemeProvider);
-    case ThemeMode.system:
-      final platformBrightness =
-          WidgetsBinding.instance.platformDispatcher.platformBrightness;
-      return platformBrightness == Brightness.dark
-          ? ref.watch(darkThemeProvider)
-          : ref.watch(lightThemeProvider);
-  }
 });
