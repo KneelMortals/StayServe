@@ -272,9 +272,9 @@ before login:
 
 | Parameter | Example | Meaning |
 |---|---|---|
-| `min_app_version` | `1.0.3` | Plain dotted version (`x.y.z`). The update dialog appears when the installed app is older than this. |
+| `min_app_version` | `1.0.4` | Plain dotted version (`x.y.z`). The update dialog appears when the installed app is older than this. |
 | `force_update` | `true` | With `min_app_version`, turns the dialog into a non-dismissible **Update Required** gate (barrier tap and Android system back are blocked). |
-| `latest_version` | `1.0.3` | Informational latest version. |
+| `latest_version` | `1.0.4` | Informational latest version. |
 | `update_message` | `Please update…` | Text shown in the update dialog. |
 | `update_url_android` | `https://play.google.com/store/apps/details?id=com.stayserve.stayserve` | Opened by **Update Now** on Android only. Never used on iOS. |
 | `update_url_ios` | `https://apps.apple.com/app/id…` | Opened by **Update Now** on iOS only. Never used on Android. |
@@ -287,21 +287,21 @@ crashing or locking users out. If `update_url_android` or `update_url_ios`
 is empty, the app shows a message naming the right store and does **not**
 open the other platform's link.
 
-**Active production setting (2026-12-22):** `min_app_version=1.0.3`,
-`latest_version=1.0.3`, `force_update=true`,
+**Active production setting (2026-12-25):** `min_app_version=1.0.4`,
+`latest_version=1.0.4`, `force_update=true`,
 `update_url_android=https://github.com/KneelMortals/StayServe/releases/latest`
 (the GitHub release page — switch it to the Play Store URL once that listing
 exists), `update_url_ios` empty until an iOS build is distributed, and
-`MIN_APP_VERSION=1.0.3` in `functions/.env`. The 1.0.3 client passes both
-gates; 1.0.2 clients get the forced-update dialog and their callables are
-rejected with `failed-precondition`.
+`MIN_APP_VERSION=1.0.4` in `functions/.env`. The 1.0.4 client passes both
+gates; 1.0.3 and older clients get the forced-update dialog and their
+callables are rejected with `failed-precondition`.
 
 **Turn a forced update on (client-side gate):**
 
 1. Publish the new release first — users must have somewhere to download it.
 2. Edit Firebase Console → Remote Config (or `remoteconfig.json` and
-   `firebase deploy --only remoteconfig`). Use **plain `1.0.3`**, not
-   `v1.0.3` and not `1.0.3+4`.
+   `firebase deploy --only remoteconfig`). Use **plain `1.0.4`**, not
+   `v1.0.4` and not `1.0.4+5`.
 3. Set `min_app_version` to the new version, `force_update` to `true`,
    fill `update_url_android` (and `update_url_ios` once the iOS listing
    exists), and update `update_message`.
@@ -320,7 +320,7 @@ redeploy the functions:
 
 ```dotenv
 # functions/.env — only after the new version is downloadable
-MIN_APP_VERSION=1.0.3
+MIN_APP_VERSION=1.0.4
 ```
 
 Older versions — and raw callers with no version metadata — then receive
@@ -1114,16 +1114,16 @@ holds nothing else:
 ```bash
 cd build/app/outputs/flutter-apk
 rm -f ./*.sha1
-mv app-arm64-v8a-release.apk StayServe-1.0.3-arm64-v8a.apk
-mv app-armeabi-v7a-release.apk StayServe-1.0.3-armeabi-v7a.apk
-mv app-x86_64-release.apk StayServe-1.0.3-x86_64.apk
+mv app-arm64-v8a-release.apk StayServe-1.0.4-arm64-v8a.apk
+mv app-armeabi-v7a-release.apk StayServe-1.0.4-armeabi-v7a.apk
+mv app-x86_64-release.apk StayServe-1.0.4-x86_64.apk
 ```
 
 | File | Size | For |
 |---|---|---|
-| `StayServe-1.0.3-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
-| `StayServe-1.0.3-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
-| `StayServe-1.0.3-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
+| `StayServe-1.0.4-arm64-v8a.apk` | 27.4 MB | **almost every phone** (Samsung, Xiaomi, OnePlus, Google, Realme — every phone of the last years) |
+| `StayServe-1.0.4-armeabi-v7a.apk` | 25.8 MB | old phones (before ~2017) |
+| `StayServe-1.0.4-x86_64.apk` | 28.8 MB | only the Android emulator on a computer with an Intel/AMD processor |
 
 Every one of them is below the limit of **40 MB per device**. A **universal**
 APK (one file for every processor) would be about 70 MB — it carries the
@@ -1134,7 +1134,7 @@ runs only its own part, so the space it takes on the phone is the same.
 phone: it is the file for Google Play (the Play Console splits it into the
 right file for every phone itself).
 
-The package name is `com.stayserve.stayserve`, the version is `1.0.3+4`, and
+The package name is `com.stayserve.stayserve`, the version is `1.0.4+5`, and
 the name on the home screen is **StayServe**.
 
 A phone which already has an earlier build of StayServe accepts the new file
