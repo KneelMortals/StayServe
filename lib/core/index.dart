@@ -12,6 +12,7 @@ export 'utils/app_logger.dart';
 export 'utils/app_exit.dart';
 export 'utils/app_snackbar.dart';
 export 'utils/distance.dart';
+export 'utils/commission.dart';
 export 'widgets/common_widgets.dart';
 export 'widgets/room_image_viewer.dart';
 export 'widgets/room_card.dart';

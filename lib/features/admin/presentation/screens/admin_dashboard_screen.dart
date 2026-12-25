@@ -44,12 +44,12 @@ class AdminDashboardScreen extends ConsumerWidget {
       body: statsAsync.when(
         data: (stats) => RefreshIndicator(
           onRefresh: () async {
-              // The indicator has to wait for the **new** data —
-              // `invalidate` returns nothing, so the spinner
-              // disappeared while the list was still loading.
-              final _ = await ref.refresh(adminStatsProvider.future);
-              ref.invalidate(adminRecentRequestsProvider);
-            },
+            // The indicator has to wait for the **new** data —
+            // `invalidate` returns nothing, so the spinner
+            // disappeared while the list was still loading.
+            final _ = await ref.refresh(adminStatsProvider.future);
+            ref.invalidate(adminRecentRequestsProvider);
+          },
           child: ListView(
             padding: const EdgeInsets.all(AppSpacing.md),
             children: [
@@ -101,30 +101,15 @@ class AdminDashboardScreen extends ConsumerWidget {
     final openWork = stats.pendingConfirmations + stats.pendingInvoices;
 
     final cards = [
-      (
-        'Users',
-        '${stats.totalUsers}',
-        Icons.people,
-        '/admin/users',
-      ),
-      (
-        'Rooms',
-        '${stats.totalRooms}',
-        Icons.meeting_room,
-        '/admin/rooms',
-      ),
+      ('Users', '${stats.totalUsers}', Icons.people, '/admin/users'),
+      ('Rooms', '${stats.totalRooms}', Icons.meeting_room, '/admin/rooms'),
       (
         'Revenue',
         '₹${_formatNumber(stats.totalRevenue)}',
         Icons.account_balance_wallet,
         '/admin/payments',
       ),
-      (
-        'Open work',
-        '$openWork',
-        Icons.pending_actions,
-        '/admin/requests',
-      ),
+      ('Open work', '$openWork', Icons.pending_actions, '/admin/requests'),
     ];
 
     return Column(
@@ -145,12 +130,14 @@ class AdminDashboardScreen extends ConsumerWidget {
               mainAxisSpacing: AppSpacing.sm,
               mainAxisExtent: 104,
               children: cards
-                  .map((card) => _HeadlineCard(
-                        title: card.$1,
-                        value: card.$2,
-                        icon: card.$3,
-                        route: card.$4,
-                      ))
+                  .map(
+                    (card) => _HeadlineCard(
+                      title: card.$1,
+                      value: card.$2,
+                      icon: card.$3,
+                      route: card.$4,
+                    ),
+                  )
                   .toList(),
             );
           },
@@ -289,9 +276,17 @@ class AdminDashboardScreen extends ConsumerWidget {
       (
         'Money',
         [
-          ('Revenue', '₹${_formatNumber(stats.totalRevenue)}', Icons.attach_money),
+          (
+            'Revenue',
+            '₹${_formatNumber(stats.totalRevenue)}',
+            Icons.attach_money,
+          ),
           ('Pending invoices', stats.pendingInvoices.toString(), Icons.receipt),
-          ('Pending confirmations', stats.pendingConfirmations.toString(), Icons.pending),
+          (
+            'Pending confirmations',
+            stats.pendingConfirmations.toString(),
+            Icons.pending,
+          ),
         ],
       ),
     ];
@@ -335,11 +330,13 @@ class AdminDashboardScreen extends ConsumerWidget {
                 // big number — with a ratio they overflowed on a phone.
                 mainAxisExtent: 92,
                 children: group.$2
-                    .map((stat) => _StatCard(
-                          title: stat.$1,
-                          value: stat.$2,
-                          icon: stat.$3,
-                        ))
+                    .map(
+                      (stat) => _StatCard(
+                        title: stat.$1,
+                        value: stat.$2,
+                        icon: stat.$3,
+                      ),
+                    )
                     .toList(),
               );
             },
@@ -454,7 +451,10 @@ class AdminDashboardScreen extends ConsumerWidget {
             ),
             child: Row(
               children: [
-                Icon(Icons.cloud_off, color: theme.colorScheme.onSurfaceVariant),
+                Icon(
+                  Icons.cloud_off,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
                   child: Text(
@@ -503,13 +503,15 @@ class AdminDashboardScreen extends ConsumerWidget {
               mainAxisSpacing: AppSpacing.sm,
               childAspectRatio: 1.75,
               children: actions
-                  .map((action) => MagneticButton(
-                        child: _ActionCard(
-                          title: action.$1,
-                          icon: action.$2,
-                          route: action.$3,
-                        ),
-                      ))
+                  .map(
+                    (action) => MagneticButton(
+                      child: _ActionCard(
+                        title: action.$1,
+                        icon: action.$2,
+                        route: action.$3,
+                      ),
+                    ),
+                  )
                   .toList(),
             );
           },
@@ -721,7 +723,11 @@ class _StatCard extends StatelessWidget {
   final String value;
   final IconData icon;
 
-  const _StatCard({required this.title, required this.value, required this.icon});
+  const _StatCard({
+    required this.title,
+    required this.value,
+    required this.icon,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -781,21 +787,21 @@ class _RecentRequestTile extends StatelessWidget {
 
     final (Color background, Color foreground) = switch (status) {
       JoinRequestStatus.adminReviewed => (
-          theme.colorScheme.primaryContainer,
-          theme.colorScheme.onPrimaryContainer,
-        ),
+        theme.colorScheme.primaryContainer,
+        theme.colorScheme.onPrimaryContainer,
+      ),
       JoinRequestStatus.rejected => (
-          theme.colorScheme.errorContainer,
-          theme.colorScheme.onErrorContainer,
-        ),
-      JoinRequestStatus.cancelled => (
-          theme.colorScheme.surfaceContainerHighest,
-          theme.colorScheme.onSurfaceVariant,
-        ),
+        theme.colorScheme.errorContainer,
+        theme.colorScheme.onErrorContainer,
+      ),
+      JoinRequestStatus.cancelled || JoinRequestStatus.autoClosed => (
+        theme.colorScheme.surfaceContainerHighest,
+        theme.colorScheme.onSurfaceVariant,
+      ),
       _ => (
-          theme.colorScheme.secondaryContainer,
-          theme.colorScheme.onSecondaryContainer,
-        ),
+        theme.colorScheme.secondaryContainer,
+        theme.colorScheme.onSecondaryContainer,
+      ),
     };
 
     return InkWell(
@@ -863,7 +869,11 @@ class _ActionCard extends StatelessWidget {
   final IconData icon;
   final String route;
 
-  const _ActionCard({required this.title, required this.icon, required this.route});
+  const _ActionCard({
+    required this.title,
+    required this.icon,
+    required this.route,
+  });
 
   @override
   Widget build(BuildContext context) {

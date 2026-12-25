@@ -595,10 +595,9 @@ class _StudentRequestCard extends ConsumerWidget {
   /// cancelled from the student side.
   bool get canCancel => request.canStudentCancel && !isClosed;
 
-  /// Whether the request is over — it was declined or cancelled.
-  bool get isClosed =>
-      request.status == JoinRequestStatus.rejected ||
-      request.status == JoinRequestStatus.cancelled;
+  /// Whether the request is over — it was declined, cancelled or closed
+  /// automatically by the server.
+  bool get isClosed => request.isClosed;
 
   /// One button of the action row.
   ///
@@ -737,6 +736,25 @@ class _PaymentStatusBanner extends StatelessWidget {
         subtitle:
             'The request is Admin Reviewed and the room is active. It now '
             'appears in Joined Rooms.',
+      );
+    }
+
+    // An auto-closed request is terminal even when a payment was submitted
+    // before it closed — that payment will be rejected, never verified.
+    if (request.status == JoinRequestStatus.autoClosed) {
+      final roomTaken = request.autoCloseReason == 'roomTaken';
+      final submittedNote = paymentStatus == PaymentStatus.submitted
+          ? ' A payment you submitted is awaiting rejection by the admin.'
+          : '';
+      return _banner(
+        context,
+        icon: Icons.event_busy_outlined,
+        color: Colors.grey,
+        title: roomTaken
+            ? 'Booking closed — room taken'
+            : 'Booking closed — payment window expired',
+        subtitle:
+            '${roomTaken ? 'Another student paid for and booked this room first' : 'The platform fee was not paid within 24 hours of owner acceptance'}, so this request was closed automatically.$submittedNote No further payment is due.',
       );
     }
 

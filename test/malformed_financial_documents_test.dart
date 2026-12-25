@@ -13,6 +13,8 @@ void main() {
         'ownerId': {},
         'status': 'pending',
         'rejectionReason': 42,
+        'autoClosedAt': 123,
+        'autoCloseReason': [],
         'monthlyRentAtJoin': '5000',
         'commissionPercentageAtJoin': 'thirty',
         'invoiceId': 99,
@@ -28,6 +30,8 @@ void main() {
       expect(request.requestId, isEmpty);
       expect(request.roomId, isEmpty);
       expect(request.rejectionReason, isNull);
+      expect(request.autoClosedAt, isNull);
+      expect(request.autoCloseReason, isNull);
       expect(request.monthlyRentAtJoin, 0);
       expect(request.commissionPercentageAtJoin, 0);
       expect(request.invoiceId, isNull);
@@ -73,6 +77,7 @@ void main() {
         'feePercentage': 'thirty',
         'reference': 42,
         'method': [],
+        'payer': 42,
         'payeeVpa': {},
         'status': 99,
         'verifiedBy': 7,
@@ -84,6 +89,8 @@ void main() {
       expect(payment.feePercentage, 0);
       expect(payment.reference, isEmpty);
       expect(payment.method, 'upi');
+      expect(payment.payer, isEmpty);
+      expect(payment.isWaived, isFalse);
       expect(payment.payeeVpa, isEmpty);
       expect(payment.status.name, 'submitted');
       expect(payment.verifiedBy, isNull);

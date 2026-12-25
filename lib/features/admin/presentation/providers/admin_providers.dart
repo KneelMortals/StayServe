@@ -4,6 +4,7 @@ import '../../../../core/constants/enums.dart';
 import '../../../../core/errors/failures.dart';
 import '../../../../firebase/admin/admin_repository.dart';
 import '../../../../firebase/payments/payment_repository.dart';
+import '../../../../firebase/settings/platform_settings.dart';
 import '../../../../models/user_model.dart';
 import '../../../../models/room_model.dart';
 import '../../../../models/join_request_model.dart';
@@ -40,6 +41,16 @@ final adminJoinRequestsProvider = StreamProvider.autoDispose
       return ref
           .watch(adminRepositoryProvider)
           .watchAllJoinRequests(statusFilter: statusFilter);
+    });
+
+/// One join request by id, read for the payments screen.
+///
+/// The payment document does not carry the request status, but the admin has
+/// to know whether the booking behind a submitted payment was auto-closed so
+/// the screen can offer Reject instead of Verify.
+final adminJoinRequestProvider = FutureProvider.autoDispose
+    .family<JoinRequestModel?, String>((ref, requestId) {
+      return ref.watch(adminRepositoryProvider).getJoinRequest(requestId);
     });
 
 final adminInvoicesProvider = StreamProvider.autoDispose
@@ -329,6 +340,9 @@ class AdminController extends AsyncNotifier<void> {
       // The slider kept showing the old value because the provider was
       // never invalidated.
       ref.invalidate(adminCommissionPercentageProvider);
+      // The booking dialog and the owner profile read the live terms from
+      // the shared platform settings provider.
+      ref.invalidate(platformSettingsProvider);
     }
     return error;
   }
@@ -362,6 +376,9 @@ class AdminController extends AsyncNotifier<void> {
     );
     if (error == null) {
       ref.invalidate(adminFeePayerProvider);
+      // The room booking dialog and the owner profile must show who pays
+      // the fee right after the admin changes it.
+      ref.invalidate(platformSettingsProvider);
     }
     return error;
   }

@@ -21,9 +21,15 @@ import {
   canBookAsStudent,
   canStudentCancelBooking,
   hasValidBookingParties,
+  isRequestExpiredUnpaid,
   paymentAlreadyMade,
+  paymentIsAwaitingSettlement,
 } from './bookingAccess';
 import { isActiveBookingStatus } from './bookings';
+import {
+  autoCloseRequestUpdates,
+  notifyAutoClosedRequests,
+} from './autoClose';
 import {
   decideRoomBookingEligibility,
   isValidMonthlyRent,
@@ -664,7 +670,7 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
 
   // The request is read inside the transaction, so the state that is
   // checked is the state the write is based on.
-  const request = await db.runTransaction(async (transaction) => {
+  const outcome = await db.runTransaction(async (transaction) => {
     // The request and the caller's live owner profile are read together in
     // one round-trip. A role change therefore still cannot race with an
     // approval: either the approval sees the old owner role and commits
@@ -748,6 +754,12 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
     }
 
     const status = String(request.status || '');
+    if (status === 'autoClosed') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'This booking request was closed automatically',
+      );
+    }
     if (approve) {
       if (status !== 'pending') {
         throw new functions.https.HttpsError(
@@ -770,6 +782,26 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
         'failed-precondition',
         'This request cannot be declined because a payment has already been made',
       );
+    }
+
+    // Declining a request whose payment window already expired closes it as
+    // an automatic closure instead of rewriting the reason to a decline.
+    let autoClosed = false;
+    if (
+      !approve &&
+      status === 'ownerConfirmed' &&
+      isRequestExpiredUnpaid(request, Date.now())
+    ) {
+      const paymentSnapshot = await transaction.get(
+        db.collection('payments').doc(requestId),
+      );
+      const payment = paymentSnapshot.exists
+        ? (paymentSnapshot.data() as Record<string, any>)
+        : null;
+      if (!paymentIsAwaitingSettlement(payment)) {
+        transaction.update(ref, autoCloseRequestUpdates('timeout'));
+        autoClosed = true;
+      }
     }
 
     if (approve) {
@@ -827,22 +859,39 @@ export const respondToJoinRequest = callableHttps.onCall(async (data, context) =
       }
     }
 
-    const updates: Record<string, any> = {
-      status: approve ? 'ownerConfirmed' : 'rejected',
-      updatedAt: firestore.FieldValue.serverTimestamp(),
-    };
+    if (!autoClosed) {
+      const updates: Record<string, any> = {
+        status: approve ? 'ownerConfirmed' : 'rejected',
+        updatedAt: firestore.FieldValue.serverTimestamp(),
+      };
 
-    if (approve) {
-      updates.ownerConfirmedAt = firestore.FieldValue.serverTimestamp();
-    } else {
-      updates.rejectionReason = reason;
-      updates.rejectedAt = firestore.FieldValue.serverTimestamp();
+      if (approve) {
+        updates.ownerConfirmedAt = firestore.FieldValue.serverTimestamp();
+      } else {
+        updates.rejectionReason = reason;
+        updates.rejectedAt = firestore.FieldValue.serverTimestamp();
+      }
+
+      transaction.update(ref, updates);
     }
 
-    transaction.update(ref, updates);
-
-    return request;
+    return { request, autoClosed };
   });
+
+  // The request expired before the owner's decline could be recorded: the
+  // transaction already committed its automatic closure, so the caller is
+  // told why the decline did not happen.
+  if (outcome.autoClosed) {
+    await notifyAutoClosedRequests(
+      [{ ...outcome.request, requestId }],
+      'timeout',
+    );
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'This booking request was closed automatically because the platform fee was not paid within 24 hours.',
+    );
+  }
+  const request = outcome.request;
 
   // The notification switch and the agreed terms are independent of each
   // other, and both notifications are independent of the order in which they
@@ -953,7 +1002,7 @@ export const confirmJoinAsStudent = callableHttps.onCall(async (data, context) =
     }
   }
 
-  const request = await db.runTransaction(async (transaction) => {
+  const outcome = await db.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists) {
       throw new functions.https.HttpsError(
@@ -995,7 +1044,32 @@ export const confirmJoinAsStudent = callableHttps.onCall(async (data, context) =
       );
     }
 
-    if (String(request.status || '') !== 'ownerConfirmed') {
+    const requestStatus = String(request.status || '');
+    if (requestStatus === 'autoClosed') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'This booking request was closed automatically',
+      );
+    }
+
+    // The payment window runs from the owner's acceptance. An expired unpaid
+    // request is closed here (and the caller is told after the commit)
+    // instead of moving further into the payment flow.
+    const paymentSnapshot = await transaction.get(
+      db.collection('payments').doc(requestId),
+    );
+    const payment = paymentSnapshot.exists
+      ? (paymentSnapshot.data() as Record<string, any>)
+      : null;
+    if (
+      isRequestExpiredUnpaid(request, Date.now()) &&
+      !paymentIsAwaitingSettlement(payment)
+    ) {
+      transaction.update(ref, autoCloseRequestUpdates('timeout'));
+      return { autoClosed: true, request: { ...request, requestId } };
+    }
+
+    if (requestStatus !== 'ownerConfirmed') {
       throw new functions.https.HttpsError(
         'failed-precondition',
         'The owner has to approve your request first',
@@ -1075,8 +1149,20 @@ export const confirmJoinAsStudent = callableHttps.onCall(async (data, context) =
       updatedAt: firestore.FieldValue.serverTimestamp(),
     });
 
-    return request;
+    return { autoClosed: false, request };
   });
+
+  if (outcome.autoClosed) {
+    await notifyAutoClosedRequests(
+      [{ ...outcome.request, requestId }],
+      'timeout',
+    );
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'This booking request was closed automatically because the platform fee was not paid within 24 hours.',
+    );
+  }
+  const request = outcome.request;
 
   const percentage = Number(request.commissionPercentageAtJoin || 0);
   await notify(
@@ -1217,6 +1303,13 @@ export const cancelJoinRequest = callableHttps.onCall(async (data, context) => {
       throw new functions.https.HttpsError(
         'failed-precondition',
         'This request was declined and cannot be cancelled',
+      );
+    }
+
+    if (status === 'autoClosed') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'This request was closed automatically and cannot be cancelled',
       );
     }
 

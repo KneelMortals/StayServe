@@ -295,7 +295,7 @@ class _AdminRequestCard extends ConsumerWidget {
                   children: [
                     Text('Monthly Rent', style: theme.textTheme.bodySmall),
                     Text(
-                      '₹${request.monthlyRentAtJoin.toInt()}',
+                      AppFormatters.formatCurrency(request.monthlyRentAtJoin),
                       style: theme.textTheme.titleMedium,
                     ),
                   ],
@@ -304,11 +304,11 @@ class _AdminRequestCard extends ConsumerWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Commission (${request.commissionPercentageAtJoin.toInt()}%)',
+                      'Commission (${request.commissionPercentageAtJoin.toStringAsFixed(0)}%)',
                       style: theme.textTheme.bodySmall,
                     ),
                     Text(
-                      '₹${request.commissionAmount.toInt()}',
+                      AppFormatters.formatCurrency(request.commissionAmount),
                       style: theme.textTheme.titleMedium?.copyWith(
                         color: theme.colorScheme.primary,
                       ),
@@ -348,7 +348,9 @@ class _AdminRequestCard extends ConsumerWidget {
               SizedBox(
                 width: 220,
                 child: AppButton(
-                  label: 'Payments → Verify Payment',
+                  label: request.status == JoinRequestStatus.autoClosed
+                      ? 'Payments → Review Payment'
+                      : 'Payments → Verify Payment',
                   onPressed: onOpenPayments,
                   isFullWidth: true,
                   type: ButtonType.primary,
@@ -398,6 +400,18 @@ class _AdminRequestCard extends ConsumerWidget {
       message =
           'This booking is no longer active. Payment and invoice history '
           'remain unchanged; no refund is implied.';
+    } else if (request.status == JoinRequestStatus.autoClosed) {
+      icon = Icons.event_busy_outlined;
+      color = Colors.grey;
+      final reason = request.autoCloseReason == 'roomTaken'
+          ? 'another student paid for this room'
+          : 'the platform fee was not paid within 24 hours';
+      title = 'Request auto-closed';
+      message = request.advancePaymentStatus == PaymentStatus.submitted
+          ? 'This request was closed automatically because $reason. A payment '
+                'was submitted before it closed — reject the payment from '
+                'Payments instead of activating the booking.'
+          : 'This request was closed automatically because $reason.';
     } else if (request.status == JoinRequestStatus.adminReviewed) {
       icon = Icons.task_alt;
       color = Colors.teal;
@@ -475,6 +489,12 @@ class _AdminRequestCard extends ConsumerWidget {
           color = Colors.grey;
           title = 'Request cancelled';
           message = 'This request is closed.';
+          break;
+        case JoinRequestStatus.autoClosed:
+          icon = Icons.event_busy_outlined;
+          color = Colors.grey;
+          title = 'Request auto-closed';
+          message = 'This request was closed automatically.';
           break;
       }
     }

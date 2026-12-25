@@ -34,8 +34,12 @@ class PaymentModel {
   /// The UTR / transaction reference the student paid with.
   final String reference;
 
-  /// Payment instrument, e.g. `upi`.
+  /// Payment instrument, e.g. `upi`, or `waived` for a zero fee.
   final String method;
+
+  /// Who settled the fee — `owner` or `student`. Older payment documents
+  /// did not store this field, so it may be empty.
+  final String payer;
 
   /// UPI address the money was sent to.
   final String payeeVpa;
@@ -60,6 +64,7 @@ class PaymentModel {
     required this.feePercentage,
     required this.reference,
     required this.method,
+    this.payer = '',
     required this.payeeVpa,
     required this.status,
     required this.submittedAt,
@@ -79,6 +84,7 @@ class PaymentModel {
       feePercentage: _doubleOr(json['feePercentage'], 0),
       reference: _stringOr(json['reference'], ''),
       method: _stringOr(json['method'], 'upi'),
+      payer: _stringOr(json['payer'], ''),
       payeeVpa: _stringOr(json['payeeVpa'], ''),
       status: PaymentStatusX.fromString(
         json['status'] is String ? json['status'] as String : 'submitted',
@@ -100,6 +106,7 @@ class PaymentModel {
       'feePercentage': feePercentage,
       'reference': reference,
       'method': method,
+      'payer': payer,
       'payeeVpa': payeeVpa,
       'status': status.value,
       'submittedAt': Timestamp.fromDate(submittedAt),
@@ -110,6 +117,9 @@ class PaymentModel {
   }
 
   bool get isRejected => status == PaymentStatus.rejected;
+
+  /// A zero-percent booking stores `waived` as both method and reference.
+  bool get isWaived => method == 'waived' || reference == 'waived';
 }
 
 /// Reads a Firestore timestamp defensively — a missing or malformed value

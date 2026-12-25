@@ -70,6 +70,7 @@ const {
   deleteUserCompletely,
   runMaintenanceTask,
   onUserDelete,
+  autoCloseStaleBookingRequests,
 } = require(path.join(ROOT, 'lib', 'index.js'));
 const {
   deleteRoomListing,
@@ -312,6 +313,27 @@ async function expectDenied(label, action, expectedCode = 'permission-denied') {
   }
 }
 
+async function expectPreconditionMessage(label, action, fragment) {
+  try {
+    await action();
+    check(label, 'allowed', `rejected (failed-precondition with "${fragment}")`);
+    return '';
+  } catch (error) {
+    const code = String(error?.code || '');
+    const message = String(error?.message || '');
+    const ok =
+      code.includes('failed-precondition') && message.includes(fragment);
+    check(
+      label,
+      ok
+        ? `rejected (failed-precondition with "${fragment}")`
+        : `${code}: ${message}`,
+      `rejected (failed-precondition with "${fragment}")`,
+    );
+    return message;
+  }
+}
+
 function profile(uid, role, active = true) {
   return {
     uid,
@@ -348,6 +370,12 @@ async function seedRequest(id, values) {
   };
   if (values.requestId === undefined) delete data.requestId;
   await db.collection('joinRequests').doc(id).set(data);
+}
+
+async function notificationsFor(requestId) {
+  return (await db.collection('notifications').get()).docs.filter(
+    (doc) => doc.get('data')?.requestId === requestId,
+  );
 }
 
 function roomDeletionJobDocumentId(roomId) {
@@ -12961,6 +12989,877 @@ async function testCallableEnvelopeAndVersionGate() {
   check('a current client passes the gate', current, { seen: { ok: true } });
 }
 
+async function testAutoCloseSweepClosesExpiredUnpaidRequests() {
+  section('the scheduled sweep closes expired unpaid booking requests');
+
+  await reset();
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedUser('owner-2', 'owner');
+  await seedUser('student-2', 'student');
+  await seedRoom('RM-1', 'owner-1');
+  await seedRoom('RM-2', 'owner-2');
+
+  const now = Date.now();
+  const HOUR = 60 * 60 * 1000;
+  const expiredAt = firestore.Timestamp.fromMillis(now - 25 * HOUR);
+  const oldCreated = firestore.Timestamp.fromMillis(now - 26 * HOUR);
+  const recentAt = firestore.Timestamp.fromMillis(now - 2 * HOUR);
+
+  await seedRequest('JRQ-SWEEP-OWNER', {
+    status: 'ownerConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await seedRequest('JRQ-SWEEP-STUDENT', {
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+    roomId: 'RM-2',
+    ownerId: 'owner-2',
+    studentId: 'student-2',
+  });
+  await seedRequest('JRQ-SWEEP-LEGACY', {
+    status: 'owner_confirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await seedRequest('JRQ-SWEEP-REJECTED-PAYMENT', {
+    status: 'ownerConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+    advancePaymentStatus: 'rejected',
+  });
+  await db.collection('payments').doc('JRQ-SWEEP-REJECTED-PAYMENT').set({
+    requestId: 'JRQ-SWEEP-REJECTED-PAYMENT',
+    status: 'rejected',
+  });
+  await seedRequest('JRQ-SWEEP-FRESH', {
+    status: 'ownerConfirmed',
+    ownerConfirmedAt: recentAt,
+    createdAt: firestore.Timestamp.fromMillis(now - 3 * HOUR),
+  });
+  await seedRequest('JRQ-SWEEP-PENDING', {
+    status: 'pending',
+    createdAt: oldCreated,
+  });
+  await seedRequest('JRQ-SWEEP-SUBMITTED-FIELD', {
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+    advancePaymentStatus: 'submitted',
+  });
+  await seedRequest('JRQ-SWEEP-SUBMITTED-DOC', {
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await db.collection('payments').doc('JRQ-SWEEP-SUBMITTED-DOC').set({
+    requestId: 'JRQ-SWEEP-SUBMITTED-DOC',
+    status: 'submitted',
+  });
+  await seedRequest('JRQ-SWEEP-ACTIVE', {
+    status: 'adminReviewed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await seedRequest('JRQ-SWEEP-ALREADY', {
+    status: 'autoClosed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+    autoCloseReason: 'roomTaken',
+  });
+
+  await autoCloseStaleBookingRequests.run({});
+
+  const statusOf = async (id) =>
+    (await db.collection('joinRequests').doc(id).get()).get('status');
+  const requestOf = async (id) =>
+    db.collection('joinRequests').doc(id).get();
+
+  check(
+    'an expired owner-confirmed request is auto-closed',
+    await statusOf('JRQ-SWEEP-OWNER'),
+    'autoClosed',
+  );
+  check(
+    'the close reason is the payment timeout',
+    (await requestOf('JRQ-SWEEP-OWNER')).get('autoCloseReason'),
+    'timeout',
+  );
+  check(
+    'the auto-close time is recorded',
+    Boolean((await requestOf('JRQ-SWEEP-OWNER')).get('autoClosedAt')),
+    true,
+  );
+  check(
+    'an expired student-confirmed request is auto-closed',
+    await statusOf('JRQ-SWEEP-STUDENT'),
+    'autoClosed',
+  );
+  check(
+    'an expired legacy request is auto-closed',
+    await statusOf('JRQ-SWEEP-LEGACY'),
+    'autoClosed',
+  );
+  check(
+    'a request whose payment was rejected can expire and close',
+    await statusOf('JRQ-SWEEP-REJECTED-PAYMENT'),
+    'autoClosed',
+  );
+  check(
+    'a request still inside its 24-hour window stays open',
+    await statusOf('JRQ-SWEEP-FRESH'),
+    'ownerConfirmed',
+  );
+  check(
+    'a pending request never expires before the owner accepts it',
+    await statusOf('JRQ-SWEEP-PENDING'),
+    'pending',
+  );
+  check(
+    'a request with a submitted payment field is protected',
+    await statusOf('JRQ-SWEEP-SUBMITTED-FIELD'),
+    'studentConfirmed',
+  );
+  check(
+    'a request with a submitted payment document is protected',
+    await statusOf('JRQ-SWEEP-SUBMITTED-DOC'),
+    'studentConfirmed',
+  );
+  check(
+    'an active booking is never touched by the sweep',
+    await statusOf('JRQ-SWEEP-ACTIVE'),
+    'adminReviewed',
+  );
+  check(
+    'an already auto-closed request keeps its original reason',
+    (await requestOf('JRQ-SWEEP-ALREADY')).get('autoCloseReason'),
+    'roomTaken',
+  );
+
+  const ownerNotifications = await notificationsFor('JRQ-SWEEP-OWNER');
+  check(
+    'both parties are told about the timeout auto-close',
+    ownerNotifications.map((doc) => doc.get('userId')).sort(),
+    ['owner-1', 'student-1'],
+  );
+  check(
+    'the timeout notification has the auto-close title',
+    ownerNotifications.every(
+      (doc) => doc.get('title') === 'Booking request closed',
+    ),
+    true,
+  );
+  check(
+    'the timeout notification is typed as a join request',
+    ownerNotifications.every((doc) => doc.get('type') === 'joinRequest'),
+    true,
+  );
+  check(
+    'the timeout notification explains the 24-hour window',
+    ownerNotifications.every((doc) =>
+      String(doc.get('body') || '').includes('24 hours'),
+    ),
+    true,
+  );
+  check(
+    'the student-confirmed timeout also notifies both parties',
+    (await notificationsFor('JRQ-SWEEP-STUDENT')).length,
+    2,
+  );
+  check(
+    'the fresh request generated no auto-close notification',
+    (await notificationsFor('JRQ-SWEEP-FRESH')).length,
+    0,
+  );
+  check(
+    'the pending request generated no auto-close notification',
+    (await notificationsFor('JRQ-SWEEP-PENDING')).length,
+    0,
+  );
+
+  await autoCloseStaleBookingRequests.run({});
+  check(
+    'the sweep is idempotent and does not notify a second time',
+    (await notificationsFor('JRQ-SWEEP-OWNER')).length,
+    2,
+  );
+}
+
+async function testExpiredRequestLazyAutoCloseGuards() {
+  section('expired unpaid requests are auto-closed on the first lazy interaction');
+
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedUser('owner-2', 'owner');
+  await seedUser('student-2', 'student');
+  await seedUser('owner-3', 'owner');
+  await seedUser('student-3', 'student');
+  await seedRoom('RM-CONFIRM', 'owner-1');
+  await seedRoom('RM-UPI', 'owner-2');
+  await seedRoom('RM-SUBMIT', 'owner-3');
+  await seedRoom('RM-REJECT', 'owner-1');
+
+  const HOUR = 60 * 60 * 1000;
+  const expiredAt = firestore.Timestamp.fromMillis(Date.now() - 25 * HOUR);
+  const oldCreated = firestore.Timestamp.fromMillis(Date.now() - 26 * HOUR);
+
+  await seedRequest('JRQ-LAZY-CONFIRM', {
+    roomId: 'RM-CONFIRM',
+    status: 'ownerConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await expectDenied(
+    'an expired owner-confirmed request cannot be confirmed',
+    () =>
+      invoke(confirmJoinAsStudent, { requestId: 'JRQ-LAZY-CONFIRM' }, 'student-1'),
+    'failed-precondition',
+  );
+  const confirmed = await db
+    .collection('joinRequests')
+    .doc('JRQ-LAZY-CONFIRM')
+    .get();
+  check('the lazy timeout closed the request', confirmed.get('status'), 'autoClosed');
+  check(
+    'the lazy timeout recorded its reason',
+    confirmed.get('autoCloseReason'),
+    'timeout',
+  );
+  check(
+    'the request was not student-confirmed',
+    confirmed.get('studentConfirmedAt'),
+    undefined,
+  );
+  check(
+    'the lazy timeout notified both parties',
+    (await notificationsFor('JRQ-LAZY-CONFIRM')).length,
+    2,
+  );
+  await expectDenied(
+    'an auto-closed request cannot be confirmed again',
+    () =>
+      invoke(confirmJoinAsStudent, { requestId: 'JRQ-LAZY-CONFIRM' }, 'student-1'),
+    'failed-precondition',
+  );
+  check(
+    'the refused confirmation did not notify again',
+    (await notificationsFor('JRQ-LAZY-CONFIRM')).length,
+    2,
+  );
+  await expectDenied(
+    'an auto-closed request cannot be cancelled',
+    () =>
+      invoke(cancelJoinRequest, { requestId: 'JRQ-LAZY-CONFIRM' }, 'student-1'),
+    'failed-precondition',
+  );
+  await expectDenied(
+    'an auto-closed request cannot be declined by the owner',
+    () =>
+      invoke(
+        respondToJoinRequest,
+        { requestId: 'JRQ-LAZY-CONFIRM', approve: false, reason: 'Too late' },
+        'owner-1',
+      ),
+    'failed-precondition',
+  );
+  check(
+    'the auto-closed request stayed auto-closed',
+    (await db.collection('joinRequests').doc('JRQ-LAZY-CONFIRM').get()).get('status'),
+    'autoClosed',
+  );
+
+  const lockKey = crypto
+    .createHash('sha256')
+    .update('student-1:RM-CONFIRM')
+    .digest('hex');
+  await db.collection('joinRequestLocks').doc(lockKey).set({
+    studentId: 'student-1',
+    roomId: 'RM-CONFIRM',
+    requestId: 'JRQ-LAZY-CONFIRM',
+    updatedAt: firestore.Timestamp.now(),
+  });
+  const created = await invoke(
+    createJoinRequest,
+    { roomId: 'RM-CONFIRM' },
+    'student-1',
+  );
+  check(
+    'a new request is allowed after the old one auto-closed',
+    created.success,
+    true,
+  );
+  const newRequest = await db
+    .collection('joinRequests')
+    .doc(created.requestId)
+    .get();
+  check('the new request is pending', newRequest.get('status'), 'pending');
+  check(
+    'the lock now points at the new request',
+    (await db.collection('joinRequestLocks').doc(lockKey).get()).get('requestId'),
+    created.requestId,
+  );
+
+  await seedRequest('JRQ-LAZY-UPI', {
+    roomId: 'RM-UPI',
+    ownerId: 'owner-2',
+    studentId: 'student-2',
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await expectDenied(
+    'an expired request cannot create a payment intent',
+    () => invoke(createUpiPayment, { joinRequestId: 'JRQ-LAZY-UPI' }, 'owner-2'),
+    'failed-precondition',
+  );
+  const lazyUpi = await db.collection('joinRequests').doc('JRQ-LAZY-UPI').get();
+  check(
+    'the payment-intent attempt closed the request',
+    lazyUpi.get('status'),
+    'autoClosed',
+  );
+  check(
+    'the payment-intent close reason is timeout',
+    lazyUpi.get('autoCloseReason'),
+    'timeout',
+  );
+  check(
+    'no payment intent was stored',
+    (await db.collection('payments').doc('JRQ-LAZY-UPI').get()).exists,
+    false,
+  );
+  check(
+    'the payment-intent timeout notified both parties',
+    (await notificationsFor('JRQ-LAZY-UPI')).length,
+    2,
+  );
+
+  await seedRequest('JRQ-LAZY-UPI-PROTECTED', {
+    roomId: 'RM-UPI',
+    ownerId: 'owner-2',
+    studentId: 'student-2',
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await db.collection('payments').doc('JRQ-LAZY-UPI-PROTECTED').set({
+    requestId: 'JRQ-LAZY-UPI-PROTECTED',
+    status: 'submitted',
+  });
+  const protectedIntent = await invoke(
+    createUpiPayment,
+    { joinRequestId: 'JRQ-LAZY-UPI-PROTECTED' },
+    'owner-2',
+  );
+  check(
+    'a submitted payment still gets a payment response',
+    protectedIntent.youPay,
+    true,
+  );
+  check(
+    'a submitted payment protects the request from the lazy timeout',
+    (await db.collection('joinRequests').doc('JRQ-LAZY-UPI-PROTECTED').get()).get(
+      'status',
+    ),
+    'studentConfirmed',
+  );
+
+  await seedRequest('JRQ-LAZY-SUBMIT', {
+    roomId: 'RM-SUBMIT',
+    ownerId: 'owner-3',
+    studentId: 'student-3',
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await expectDenied(
+    'an expired request cannot submit a late payment',
+    () =>
+      invoke(
+        submitPayment,
+        {
+          requestId: 'JRQ-LAZY-SUBMIT',
+          reference: 'UPI-LATE',
+          method: 'upi',
+        },
+        'owner-3',
+      ),
+    'failed-precondition',
+  );
+  const lazySubmit = await db
+    .collection('joinRequests')
+    .doc('JRQ-LAZY-SUBMIT')
+    .get();
+  check(
+    'the late payment attempt closed the request',
+    lazySubmit.get('status'),
+    'autoClosed',
+  );
+  check(
+    'the late payment close reason is timeout',
+    lazySubmit.get('autoCloseReason'),
+    'timeout',
+  );
+  check(
+    'the late payment was not stored',
+    (await db.collection('payments').doc('JRQ-LAZY-SUBMIT').get()).exists,
+    false,
+  );
+  check(
+    'the late payment timeout notified both parties',
+    (await notificationsFor('JRQ-LAZY-SUBMIT')).length,
+    2,
+  );
+
+  await seedRequest('JRQ-LAZY-SUBMIT-NOREF', {
+    roomId: 'RM-SUBMIT',
+    ownerId: 'owner-3',
+    studentId: 'student-3',
+    status: 'studentConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await expectDenied(
+    'an expired request closes even when a late payment has no reference',
+    () =>
+      invoke(
+        submitPayment,
+        { requestId: 'JRQ-LAZY-SUBMIT-NOREF', reference: '', method: 'upi' },
+        'owner-3',
+      ),
+    'failed-precondition',
+  );
+  check(
+    'the reference-less late payment attempt closed the request',
+    (
+      await db
+        .collection('joinRequests')
+        .doc('JRQ-LAZY-SUBMIT-NOREF')
+        .get()
+    ).get('status'),
+    'autoClosed',
+  );
+
+  await seedRequest('JRQ-LAZY-REJECT', {
+    roomId: 'RM-REJECT',
+    status: 'ownerConfirmed',
+    ownerConfirmedAt: expiredAt,
+    createdAt: oldCreated,
+  });
+  await expectDenied(
+    'declining an expired request closes it as a timeout',
+    () =>
+      invoke(
+        respondToJoinRequest,
+        { requestId: 'JRQ-LAZY-REJECT', approve: false, reason: 'Too late' },
+        'owner-1',
+      ),
+    'failed-precondition',
+  );
+  const lazyReject = await db
+    .collection('joinRequests')
+    .doc('JRQ-LAZY-REJECT')
+    .get();
+  check(
+    'the expired request was closed, not declined',
+    lazyReject.get('status'),
+    'autoClosed',
+  );
+  check(
+    'the reject path recorded the timeout reason',
+    lazyReject.get('autoCloseReason'),
+    'timeout',
+  );
+  check(
+    'the reject reason was not recorded',
+    lazyReject.get('rejectionReason'),
+    undefined,
+  );
+  check(
+    'the reject timeout notified both parties',
+    (await notificationsFor('JRQ-LAZY-REJECT')).length,
+    2,
+  );
+}
+
+async function testRoomTakenAutoCloseOnPaymentVerification() {
+  section('verifying a payment closes other accepted requests when the room fills');
+
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedUser('student-2', 'student');
+  await seedUser('student-3', 'student');
+  await seedUser('student-4', 'student');
+  await seedRoom('RM-ONE', 'owner-1', { occupancy: 1, currentOccupancy: 0 });
+  await seedRoom('RM-OTHER', 'owner-1');
+  const minutesAgo = (minutes) =>
+    firestore.Timestamp.fromMillis(Date.now() - minutes * 60 * 1000);
+  const submittedPayment = (requestId, studentId, reference) => ({
+    requestId,
+    studentId,
+    ownerId: 'owner-1',
+    roomId: 'RM-ONE',
+    amount: 1500,
+    feePercentage: 30,
+    reference,
+    method: 'upi',
+    payer: 'owner',
+    feeWaived: false,
+    status: 'submitted',
+  });
+
+  await seedRequest('JRQ-ROOM-A', {
+    roomId: 'RM-ONE',
+    studentId: 'student-1',
+    status: 'studentConfirmed',
+    createdAt: minutesAgo(1),
+    ownerConfirmedAt: minutesAgo(1),
+  });
+  await seedRequest('JRQ-ROOM-B', {
+    roomId: 'RM-ONE',
+    studentId: 'student-2',
+    status: 'ownerConfirmed',
+    createdAt: minutesAgo(2),
+    ownerConfirmedAt: minutesAgo(2),
+  });
+  await seedRequest('JRQ-ROOM-C', {
+    roomId: 'RM-ONE',
+    studentId: 'student-3',
+    status: 'studentConfirmed',
+    createdAt: minutesAgo(3),
+    ownerConfirmedAt: minutesAgo(3),
+  });
+  await seedRequest('JRQ-ROOM-LEGACY', {
+    roomId: 'RM-ONE',
+    studentId: 'student-4',
+    status: 'owner_confirmed',
+    createdAt: minutesAgo(4),
+    ownerConfirmedAt: minutesAgo(4),
+  });
+  await seedRequest('JRQ-ROOM-D', {
+    roomId: 'RM-ONE',
+    studentId: 'student-4',
+    status: 'pending',
+    createdAt: minutesAgo(5),
+  });
+  await seedRequest('JRQ-ROOM-E', {
+    roomId: 'RM-OTHER',
+    studentId: 'student-4',
+    status: 'ownerConfirmed',
+    createdAt: minutesAgo(6),
+    ownerConfirmedAt: minutesAgo(6),
+  });
+  await db
+    .collection('payments')
+    .doc('JRQ-ROOM-A')
+    .set(submittedPayment('JRQ-ROOM-A', 'student-1', 'UPI-ROOM-A'));
+  await db
+    .collection('payments')
+    .doc('JRQ-ROOM-C')
+    .set(submittedPayment('JRQ-ROOM-C', 'student-3', 'UPI-ROOM-C'));
+
+  await invoke(verifyPayment, { requestId: 'JRQ-ROOM-A', approve: true }, 'admin-1');
+
+  check(
+    'the room is now occupied',
+    (await db.collection('rooms').doc('RM-ONE').get()).get('currentOccupancy'),
+    1,
+  );
+  check(
+    'the verified request is active',
+    (await db.collection('joinRequests').doc('JRQ-ROOM-A').get()).get('status'),
+    'adminReviewed',
+  );
+  const b = await db.collection('joinRequests').doc('JRQ-ROOM-B').get();
+  check('another accepted request is auto-closed', b.get('status'), 'autoClosed');
+  check('the close reason is roomTaken', b.get('autoCloseReason'), 'roomTaken');
+  check('the auto-close time is recorded', Boolean(b.get('autoClosedAt')), true);
+  const c = await db.collection('joinRequests').doc('JRQ-ROOM-C').get();
+  check(
+    'an accepted request with a submitted payment is also closed',
+    c.get('status'),
+    'autoClosed',
+  );
+  check(
+    'its submitted payment stays submitted for the admin',
+    (await db.collection('payments').doc('JRQ-ROOM-C').get()).get('status'),
+    'submitted',
+  );
+  check(
+    'an accepted legacy request is closed as well',
+    (await db.collection('joinRequests').doc('JRQ-ROOM-LEGACY').get()).get('status'),
+    'autoClosed',
+  );
+  check(
+    'a pending request stays pending',
+    (await db.collection('joinRequests').doc('JRQ-ROOM-D').get()).get('status'),
+    'pending',
+  );
+  check(
+    'an accepted request for another room stays open',
+    (await db.collection('joinRequests').doc('JRQ-ROOM-E').get()).get('status'),
+    'ownerConfirmed',
+  );
+
+  const bNotifications = await notificationsFor('JRQ-ROOM-B');
+  check(
+    'both parties are told the room was taken',
+    bNotifications.map((doc) => doc.get('userId')).sort(),
+    ['owner-1', 'student-2'],
+  );
+  check(
+    'the room-taken notification explains another student paid',
+    bNotifications.every((doc) =>
+      String(doc.get('body') || '').includes('another student paid'),
+    ),
+    true,
+  );
+  check(
+    'the request with a submitted payment is also notified',
+    (await notificationsFor('JRQ-ROOM-C')).length,
+    2,
+  );
+
+  await expectPreconditionMessage(
+    'an auto-closed request cannot be activated',
+    () =>
+      invoke(verifyPayment, { requestId: 'JRQ-ROOM-C', approve: true }, 'admin-1'),
+    'reject the payment instead',
+  );
+  check(
+    'the refused activation left the request auto-closed',
+    (await db.collection('joinRequests').doc('JRQ-ROOM-C').get()).get('status'),
+    'autoClosed',
+  );
+  check(
+    'the refused activation left the payment submitted',
+    (await db.collection('payments').doc('JRQ-ROOM-C').get()).get('status'),
+    'submitted',
+  );
+
+  await invoke(
+    verifyPayment,
+    {
+      requestId: 'JRQ-ROOM-C',
+      approve: false,
+      note: 'The room was already taken',
+    },
+    'admin-1',
+  );
+  const cRejected = await db
+    .collection('joinRequests')
+    .doc('JRQ-ROOM-C')
+    .get();
+  check(
+    'the auto-closed request stays auto-closed after rejecting its payment',
+    cRejected.get('status'),
+    'autoClosed',
+  );
+  check(
+    'the rejected payment fields are cleared',
+    cRejected.get('advancePaymentStatus'),
+    'rejected',
+  );
+  check('the request is not marked paid', cRejected.get('advancePaid'), false);
+  check(
+    'the platform cut is not taken',
+    cRejected.get('platformCutTaken'),
+    false,
+  );
+  check(
+    'the payment reference is cleared',
+    cRejected.get('advancePaymentReference'),
+    null,
+  );
+  check(
+    'the payment is rejected',
+    (await db.collection('payments').doc('JRQ-ROOM-C').get()).get('status'),
+    'rejected',
+  );
+  const stayedClosed = (await notificationsFor('JRQ-ROOM-C')).filter((doc) =>
+    String(doc.get('body') || '').includes('remains closed'),
+  );
+  check(
+    'both parties are told the closed request remains closed',
+    stayedClosed.length,
+    2,
+  );
+
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await seedUser('student-2', 'student');
+  await seedUser('student-3', 'student');
+  await seedRoom('RM-SLOTS', 'owner-1', { occupancy: 2, currentOccupancy: 0 });
+  await seedRequest('JRQ-SLOT-A', {
+    roomId: 'RM-SLOTS',
+    studentId: 'student-1',
+    status: 'studentConfirmed',
+    createdAt: minutesAgo(1),
+    ownerConfirmedAt: minutesAgo(1),
+  });
+  await seedRequest('JRQ-SLOT-B', {
+    roomId: 'RM-SLOTS',
+    studentId: 'student-2',
+    status: 'studentConfirmed',
+    createdAt: minutesAgo(2),
+    ownerConfirmedAt: minutesAgo(2),
+  });
+  await seedRequest('JRQ-SLOT-C', {
+    roomId: 'RM-SLOTS',
+    studentId: 'student-3',
+    status: 'ownerConfirmed',
+    createdAt: minutesAgo(3),
+    ownerConfirmedAt: minutesAgo(3),
+  });
+  await db
+    .collection('payments')
+    .doc('JRQ-SLOT-A')
+    .set({
+      ...submittedPayment('JRQ-SLOT-A', 'student-1', 'UPI-SLOT-A'),
+      roomId: 'RM-SLOTS',
+    });
+  await db
+    .collection('payments')
+    .doc('JRQ-SLOT-B')
+    .set({
+      ...submittedPayment('JRQ-SLOT-B', 'student-2', 'UPI-SLOT-B'),
+      roomId: 'RM-SLOTS',
+    });
+
+  await invoke(verifyPayment, { requestId: 'JRQ-SLOT-A', approve: true }, 'admin-1');
+  check(
+    'the first payment only fills the first slot',
+    (await db.collection('rooms').doc('RM-SLOTS').get()).get('currentOccupancy'),
+    1,
+  );
+  check(
+    'accepted requests stay open while the room still has room',
+    (await db.collection('joinRequests').doc('JRQ-SLOT-B').get()).get('status'),
+    'studentConfirmed',
+  );
+  check(
+    'another accepted request stays open while slots remain',
+    (await db.collection('joinRequests').doc('JRQ-SLOT-C').get()).get('status'),
+    'ownerConfirmed',
+  );
+
+  await invoke(verifyPayment, { requestId: 'JRQ-SLOT-B', approve: true }, 'admin-1');
+  check(
+    'the second payment fills the room',
+    (await db.collection('rooms').doc('RM-SLOTS').get()).get('currentOccupancy'),
+    2,
+  );
+  check(
+    'both verified bookings are active',
+    (
+      await Promise.all(
+        ['JRQ-SLOT-A', 'JRQ-SLOT-B'].map(async (id) =>
+          (await db.collection('joinRequests').doc(id).get()).get('status'),
+        ),
+      )
+    ).join(','),
+    'adminReviewed,adminReviewed',
+  );
+  const slotC = await db.collection('joinRequests').doc('JRQ-SLOT-C').get();
+  check(
+    'the remaining accepted request is closed once the room is full',
+    slotC.get('status'),
+    'autoClosed',
+  );
+  check('the multi-slot close reason is roomTaken', slotC.get('autoCloseReason'), 'roomTaken');
+}
+
+async function testAdminReviewAutoCloseAndNotificationSwitch() {
+  section('admin review respects the notification switch and the auto-closed state');
+
+  await reset();
+  await seedUser('admin-1', 'admin');
+  await seedUser('owner-1', 'owner');
+  await seedUser('student-1', 'student');
+  await db.collection('settings').doc('platform').set({ notificationsEnabled: false });
+  await seedRequest('JRQ-ADMIN-MUTED', { status: 'ownerConfirmed' });
+
+  const muted = await invoke(
+    adminReviewRequest,
+    { requestId: 'JRQ-ADMIN-MUTED', approve: false, rejectionReason: 'Not suitable' },
+    'admin-1',
+  );
+  check('the admin rejection succeeded while notifications are off', muted.success, true);
+  check(
+    'the request was rejected',
+    (await db.collection('joinRequests').doc('JRQ-ADMIN-MUTED').get()).get('status'),
+    'rejected',
+  );
+  check(
+    'no notification was written while the switch is off',
+    (await db.collection('notifications').get()).size,
+    0,
+  );
+
+  await db.collection('settings').doc('platform').set({ notificationsEnabled: true });
+  await seedRequest('JRQ-ADMIN-LOUD', { status: 'ownerConfirmed' });
+  await invoke(
+    adminReviewRequest,
+    { requestId: 'JRQ-ADMIN-LOUD', approve: false, rejectionReason: 'Not suitable' },
+    'admin-1',
+  );
+  const loud = await notificationsFor('JRQ-ADMIN-LOUD');
+  check(
+    'both parties are notified when the switch is on',
+    loud.map((doc) => doc.get('userId')).sort(),
+    ['owner-1', 'student-1'],
+  );
+  check(
+    'the admin review notification has the declined title',
+    loud.every((doc) => String(doc.get('title') || '').includes('declined')),
+    true,
+  );
+
+  await seedRequest('JRQ-ADMIN-AUTOCLOSED', {
+    status: 'autoClosed',
+    autoCloseReason: 'timeout',
+  });
+  await expectPreconditionMessage(
+    'admin review refuses a rejection of an auto-closed request',
+    () =>
+      invoke(
+        adminReviewRequest,
+        {
+          requestId: 'JRQ-ADMIN-AUTOCLOSED',
+          approve: false,
+          rejectionReason: 'No',
+        },
+        'admin-1',
+      ),
+    'closed automatically',
+  );
+  await expectPreconditionMessage(
+    'admin review refuses an approval of an auto-closed request',
+    () =>
+      invoke(
+        adminReviewRequest,
+        { requestId: 'JRQ-ADMIN-AUTOCLOSED', approve: true },
+        'admin-1',
+      ),
+    'closed automatically',
+  );
+  check(
+    'the auto-closed request stayed auto-closed',
+    (await db.collection('joinRequests').doc('JRQ-ADMIN-AUTOCLOSED').get()).get(
+      'status',
+    ),
+    'autoClosed',
+  );
+}
+
 async function main() {
   await testPhoneAndGoogleRegistrationIdentities();
   await testUserProfileBootstrapRepairsMalformedFcmDocument();
@@ -13000,6 +13899,10 @@ async function main() {
   await testAccountDeletionFenceBlocksBookingTransitions();
   await testPaymentVerificationChecksTheAdminInsideTheTransaction();
   await testPaymentVerificationRejectsAnInvalidRequestRent();
+  await testAutoCloseSweepClosesExpiredUnpaidRequests();
+  await testExpiredRequestLazyAutoCloseGuards();
+  await testRoomTakenAutoCloseOnPaymentVerification();
+  await testAdminReviewAutoCloseAndNotificationSwitch();
   await testVisitDetailsUseOneFreshTransactionSnapshot();
   await testReviewAndNotificationAuthorizationsAreTransactional();
   await testClientNotificationAuthorizationsAreTransactional();

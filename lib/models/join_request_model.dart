@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../core/constants/enums.dart';
+import '../../core/utils/commission.dart';
 
 // Helper functions to parse enum strings (avoiding extension method issues)
 JoinRequestStatus _parseJoinRequestStatus(String value) {
@@ -80,6 +81,13 @@ class JoinRequestModel {
   final DateTime? adminReviewedAt;
   final DateTime? rejectedAt;
   final String? rejectionReason;
+
+  /// When the server closed the request automatically, and why.
+  ///
+  /// [autoCloseReason] is `timeout` (platform fee unpaid for 24 hours after
+  /// owner acceptance) or `roomTaken` (another student paid for the room).
+  final DateTime? autoClosedAt;
+  final String? autoCloseReason;
   final double monthlyRentAtJoin;
   final double commissionPercentageAtJoin;
   final String? invoiceId;
@@ -126,6 +134,8 @@ class JoinRequestModel {
     this.adminReviewedAt,
     this.rejectedAt,
     this.rejectionReason,
+    this.autoClosedAt,
+    this.autoCloseReason,
     required this.monthlyRentAtJoin,
     required this.commissionPercentageAtJoin,
     this.invoiceId,
@@ -168,6 +178,8 @@ class JoinRequestModel {
       adminReviewedAt: _toDateOrNull(json['adminReviewedAt']),
       rejectedAt: _toDateOrNull(json['rejectedAt']),
       rejectionReason: _optionalString(json['rejectionReason']),
+      autoClosedAt: _toDateOrNull(json['autoClosedAt']),
+      autoCloseReason: _optionalString(json['autoCloseReason']),
       monthlyRentAtJoin: _doubleOr(json['monthlyRentAtJoin'], 0),
       commissionPercentageAtJoin: _doubleOr(
         json['commissionPercentageAtJoin'],
@@ -211,6 +223,10 @@ class JoinRequestModel {
           : null,
       'rejectedAt': rejectedAt != null ? Timestamp.fromDate(rejectedAt!) : null,
       'rejectionReason': rejectionReason,
+      'autoClosedAt': autoClosedAt != null
+          ? Timestamp.fromDate(autoClosedAt!)
+          : null,
+      'autoCloseReason': autoCloseReason,
       'monthlyRentAtJoin': monthlyRentAtJoin,
       'commissionPercentageAtJoin': commissionPercentageAtJoin,
       'invoiceId': invoiceId,
@@ -244,6 +260,8 @@ class JoinRequestModel {
     DateTime? adminReviewedAt,
     DateTime? rejectedAt,
     String? rejectionReason,
+    DateTime? autoClosedAt,
+    String? autoCloseReason,
     double? monthlyRentAtJoin,
     double? commissionPercentageAtJoin,
     String? invoiceId,
@@ -273,6 +291,8 @@ class JoinRequestModel {
       adminReviewedAt: adminReviewedAt ?? this.adminReviewedAt,
       rejectedAt: rejectedAt ?? this.rejectedAt,
       rejectionReason: rejectionReason ?? this.rejectionReason,
+      autoClosedAt: autoClosedAt ?? this.autoClosedAt,
+      autoCloseReason: autoCloseReason ?? this.autoCloseReason,
       monthlyRentAtJoin: monthlyRentAtJoin ?? this.monthlyRentAtJoin,
       commissionPercentageAtJoin:
           commissionPercentageAtJoin ?? this.commissionPercentageAtJoin,
@@ -295,7 +315,17 @@ class JoinRequestModel {
   bool get isAdminReviewed => status == JoinRequestStatus.adminReviewed;
   bool get isRejected => status == JoinRequestStatus.rejected;
   bool get isCancelled => status == JoinRequestStatus.cancelled;
+  bool get isAutoClosed => status == JoinRequestStatus.autoClosed;
   bool get isCompleted => isAdminReviewed;
+
+  /// Whether the request is over — it was declined, cancelled or closed
+  /// automatically by the server.
+  bool get isClosed => isRejected || isCancelled || isAutoClosed;
+
+  /// Whether the automatic closure happened because another student paid for
+  /// the same room (as opposed to the 24-hour payment timeout).
+  bool get autoClosedForRoomTaken =>
+      isAutoClosed && autoCloseReason == 'roomTaken';
 
   /// Whether the **owner has accepted** this request.
   ///
@@ -329,8 +359,7 @@ class JoinRequestModel {
   /// nothing left to cancel. The server makes the very same check.
   bool get canBeCancelled =>
       !isAdminReviewed &&
-      !isCancelled &&
-      !isRejected &&
+      !isClosed &&
       !advancePaid &&
       !platformCutTaken &&
       advancePaymentStatus != PaymentStatus.submitted &&
@@ -354,8 +383,10 @@ class JoinRequestModel {
       advancePaymentStatus != PaymentStatus.submitted &&
       advancePaymentStatus != PaymentStatus.verified;
 
+  /// The platform fee, rounded to the nearest rupee exactly like the server
+  /// (`Math.round(rent * pct / 100)`).
   double get commissionAmount =>
-      monthlyRentAtJoin * commissionPercentageAtJoin / 100;
+      roundedCommissionAmount(monthlyRentAtJoin, commissionPercentageAtJoin);
 }
 
 class CommissionInvoiceModel {

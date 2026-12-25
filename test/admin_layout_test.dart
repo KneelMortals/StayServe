@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import 'package:stayserve/core/constants/enums.dart';
 import 'package:stayserve/core/motion/index.dart';
 import 'package:stayserve/core/theme/app_theme.dart';
+import 'package:stayserve/core/widgets/common_widgets.dart';
 import 'package:stayserve/features/admin/presentation/providers/admin_providers.dart';
 import 'package:stayserve/features/admin/presentation/screens/admin_analytics_screen.dart';
 import 'package:stayserve/features/admin/presentation/screens/admin_dashboard_screen.dart';
@@ -180,6 +181,12 @@ JoinRequestModel _request({
   String requestId = 'JRQ-1794513452376',
   JoinRequestStatus status = JoinRequestStatus.ownerConfirmed,
   bool advancePaid = false,
+  double monthlyRentAtJoin = 12000,
+  double commissionPercentageAtJoin = 30,
+  PaymentStatus? advancePaymentStatus,
+  String? autoCloseReason,
+  DateTime? autoClosedAt,
+  String platformFeePayer = 'owner',
 }) {
   return JoinRequestModel(
     requestId: requestId,
@@ -189,13 +196,18 @@ JoinRequestModel _request({
     status: status,
     createdAt: _now,
     updatedAt: _now,
-    monthlyRentAtJoin: 12000,
-    commissionPercentageAtJoin: 30,
+    monthlyRentAtJoin: monthlyRentAtJoin,
+    commissionPercentageAtJoin: commissionPercentageAtJoin,
     advancePaid: advancePaid,
-    advanceAmount: advancePaid ? 3600 : null,
+    advanceAmount: advancePaid
+        ? (monthlyRentAtJoin * commissionPercentageAtJoin / 100).roundToDouble()
+        : null,
     advancePaymentReference: advancePaid ? '425781234567' : null,
-    advancePaymentStatus: advancePaid ? PaymentStatus.submitted : null,
-    platformFeePayer: 'owner',
+    advancePaymentStatus:
+        advancePaymentStatus ?? (advancePaid ? PaymentStatus.submitted : null),
+    platformFeePayer: platformFeePayer,
+    autoCloseReason: autoCloseReason,
+    autoClosedAt: autoClosedAt,
   );
 }
 
@@ -235,18 +247,24 @@ final List<CommissionInvoiceModel> _invoices = [
 
 PaymentModel _payment({
   String paymentId = 'PAY-1',
+  String requestId = 'JRQ-1794513452376',
   PaymentStatus status = PaymentStatus.submitted,
+  String payer = 'owner',
+  String method = 'upi',
+  String reference = '425781234567',
+  double amount = 3600,
 }) {
   return PaymentModel(
     paymentId: paymentId,
-    requestId: 'JRQ-1794513452376',
+    requestId: requestId,
     studentId: 'student-1',
     ownerId: 'owner-1',
     roomId: 'room-1',
-    amount: 3600,
+    amount: amount,
     feePercentage: 30,
-    reference: '425781234567',
-    method: 'upi',
+    reference: reference,
+    method: method,
+    payer: payer,
     payeeVpa: 'shauryaprataprai461-2@oksbi',
     status: status,
     submittedAt: _now,
@@ -298,7 +316,10 @@ const LaunchPincodeConfig _launchConfig = LaunchPincodeConfig(
 ///
 /// The screens are rendered with **data** — the point of the test is the
 /// layout, and a list with long names is what used to break it.
-List<Override> _overrides({List<JoinRequestModel>? requests}) {
+List<Override> _overrides({
+  List<JoinRequestModel>? requests,
+  List<PaymentModel>? payments,
+}) {
   return [
     adminStatsProvider.overrideWith((ref) => Stream.value(_stats())),
     adminRecentRequestsProvider.overrideWith(
@@ -319,7 +340,7 @@ List<Override> _overrides({List<JoinRequestModel>? requests}) {
     ),
     adminPaymentsProvider.overrideWith(
       (ref, filter) => Stream.value(
-        _payments
+        (payments ?? _payments)
             .where((payment) => filter == null || payment.status == filter)
             .toList(),
       ),
@@ -360,6 +381,7 @@ Future<Object?> _render(
   required Widget screen,
   required Size size,
   List<JoinRequestModel>? requests,
+  List<PaymentModel>? payments,
   List<Override> additionalOverrides = const [],
   List<RouteBase> extraRoutes = const [],
 }) async {
@@ -378,7 +400,7 @@ Future<Object?> _render(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
-        ..._overrides(requests: requests),
+        ..._overrides(requests: requests, payments: payments),
         ...additionalOverrides,
       ],
       child: MaterialApp.router(
@@ -595,9 +617,7 @@ void main() {
       );
       final centre = tester.getCenter(find.byType(Slider));
 
-      final gesture = await tester.createGesture(
-        kind: PointerDeviceKind.mouse,
-      );
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.down(centre);
       await gesture.moveTo(
         centre + const Offset(30, 0),
@@ -971,6 +991,208 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('commission examples and auto-close presentation', () {
+    testWidgets(
+      'commission examples round like the server and name the payer',
+      (tester) async {
+        final error = await _render(
+          tester,
+          path: '/admin/settings',
+          screen: const AdminSettingsScreen(),
+          size: const Size(400, 1600),
+          additionalOverrides: [
+            adminCommissionPercentageProvider.overrideWith(
+              (ref) async => 33.333,
+            ),
+            adminFeePayerProvider.overrideWith((ref) async => 'student'),
+          ],
+        );
+        expect(error, isNull);
+
+        expect(
+          find.textContaining('Commission Examples (at 33%):'),
+          findsOneWidget,
+        );
+        // 5000 * 33.333% = 1666.65 -> 1667, not truncated to 1650 or 1666.
+        expect(find.text('₹5,000 → ₹1,667'), findsOneWidget);
+        expect(find.textContaining('₹1,650'), findsNothing);
+        expect(find.textContaining('₹1,666'), findsNothing);
+        expect(
+          find.textContaining('The student pays this amount once per booking'),
+          findsOneWidget,
+        );
+      },
+    );
+
+    testWidgets(
+      'an auto-closed request explains why and shows rounded amounts',
+      (tester) async {
+        final closed = _request(
+          requestId: 'JRQ-AUTO-REQ',
+          status: JoinRequestStatus.autoClosed,
+          monthlyRentAtJoin: 9999,
+          commissionPercentageAtJoin: 30,
+          advancePaid: true,
+          advancePaymentStatus: PaymentStatus.submitted,
+          autoCloseReason: 'roomTaken',
+          autoClosedAt: _now,
+        );
+        final error = await _render(
+          tester,
+          path: '/admin/requests',
+          screen: const AdminRequestsScreen(),
+          size: const Size(400, 1000),
+          requests: [closed],
+        );
+        expect(error, isNull);
+
+        expect(find.text('Auto-closed'), findsOneWidget);
+        expect(find.text('Request auto-closed'), findsOneWidget);
+        expect(
+          find.textContaining('another student paid for this room'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'reject the payment from Payments instead of activating the booking',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Payments → Review Payment'), findsOneWidget);
+        expect(find.text('Payments → Verify Payment'), findsNothing);
+        // 9999 * 30% = 2999.7 -> 3000, not 2999.
+        expect(find.text('₹9,999'), findsOneWidget);
+        expect(find.text('₹3,000'), findsOneWidget);
+        expect(find.text('₹2,999'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'a payment on an auto-closed request offers Reject, not Verify',
+      (tester) async {
+        final closed = _request(
+          requestId: 'JRQ-AUTO-PAY',
+          status: JoinRequestStatus.autoClosed,
+          autoCloseReason: 'roomTaken',
+          autoClosedAt: _now,
+          advancePaymentStatus: PaymentStatus.submitted,
+        );
+        final payment = _payment(
+          paymentId: 'PAY-AUTO',
+          requestId: 'JRQ-AUTO-PAY',
+          method: 'waived',
+          reference: 'waived',
+          payer: 'none',
+          amount: 0,
+        );
+
+        final error = await _render(
+          tester,
+          path: '/admin/payments',
+          screen: const AdminPaymentsScreen(),
+          size: const Size(800, 1000),
+          payments: [payment],
+          additionalOverrides: [
+            adminJoinRequestProvider.overrideWith(
+              (ref, requestId) async => closed,
+            ),
+          ],
+        );
+        expect(error, isNull);
+
+        expect(find.text('Fee waived'), findsOneWidget);
+        expect(
+          find.text('Reference: Not applicable — fee waived (₹0)'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Reference: waived'), findsNothing);
+        expect(find.textContaining('was closed automatically'), findsOneWidget);
+        expect(find.widgetWithText(AppButton, 'Verify Payment'), findsNothing);
+        expect(find.widgetWithText(AppButton, 'Reject'), findsOneWidget);
+
+        await tester.tap(find.widgetWithText(AppButton, 'Reject'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'This booking request was closed automatically and stays closed. '
+            'Rejecting only marks the submitted payment as rejected.',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets('the verify dialog explains a waived fee without a reference', (
+      tester,
+    ) async {
+      final payment = _payment(
+        paymentId: 'PAY-WAIVED',
+        requestId: 'JRQ-WAIVED',
+        method: 'waived',
+        reference: 'waived',
+        payer: 'none',
+        amount: 0,
+      );
+      final activeRequest = _request(
+        requestId: 'JRQ-WAIVED',
+        status: JoinRequestStatus.studentConfirmed,
+        advancePaymentStatus: PaymentStatus.submitted,
+      );
+
+      final error = await _render(
+        tester,
+        path: '/admin/payments',
+        screen: const AdminPaymentsScreen(),
+        size: const Size(800, 1000),
+        payments: [payment],
+        additionalOverrides: [
+          adminJoinRequestProvider.overrideWith(
+            (ref, requestId) async => activeRequest,
+          ),
+        ],
+      );
+      expect(error, isNull);
+
+      await tester.tap(find.widgetWithText(AppButton, 'Verify Payment'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('platform fee is waived for this booking'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('actually received for reference waived'),
+        findsNothing,
+      );
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a submitted payment shows who pays the platform fee', (
+      tester,
+    ) async {
+      final payment = _payment(
+        paymentId: 'PAY-STUDENT',
+        requestId: 'JRQ-STUDENT-PAYER',
+        payer: 'student',
+      );
+      final error = await _render(
+        tester,
+        path: '/admin/payments',
+        screen: const AdminPaymentsScreen(),
+        size: const Size(800, 1000),
+        payments: [payment],
+      );
+      expect(error, isNull);
+
+      expect(find.text('Paid by'), findsOneWidget);
+      expect(find.text('Student'), findsOneWidget);
+      expect(find.text('Reference: 425781234567'), findsOneWidget);
     });
   });
 

@@ -134,6 +134,7 @@ StatusTone joinRequestTone(JoinRequestStatus status) {
     case JoinRequestStatus.rejected:
       return StatusTone.danger;
     case JoinRequestStatus.cancelled:
+    case JoinRequestStatus.autoClosed:
       return StatusTone.neutral;
   }
 }

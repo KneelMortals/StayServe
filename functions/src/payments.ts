@@ -33,14 +33,22 @@ import {
   canActAsAdmin,
 } from './accounts';
 import {
+  AWAITING_PAYMENT_STATUSES,
   canActAsRoomOwner,
   canBookAsStudent,
   hasValidBookingParties,
+  isRequestExpiredUnpaid,
+  paymentIsAwaitingSettlement,
   paymentMatchesBookingRequest,
 } from './bookingAccess';
 import {
+  autoCloseRequestUpdates,
+  notifyAutoClosedRequests,
+} from './autoClose';
+import {
   decideRoomBookingEligibility,
   isValidMonthlyRent,
+  readRoomCapacityState,
   roomBookingRejectionMessage,
 } from './roomValidation';
 import { notify } from './notifications';
@@ -326,8 +334,12 @@ export const createUpiPayment = callableHttps.onCall(async (data, context) => {
   // transaction snapshot. A role change, an account-deletion fence or a
   // listing-status change therefore cannot race with the creation of a
   // payable UPI intent.
-  return db.runTransaction(async (transaction) => {
-    const requestSnapshot = await transaction.get(requestRef);
+  const paymentRef = db.collection('payments').doc(requestId);
+  const outcome = await db.runTransaction(async (transaction) => {
+    const [requestSnapshot, paymentSnapshot] = await transaction.getAll(
+      requestRef,
+      paymentRef,
+    );
     if (!requestSnapshot.exists) {
       throw new functions.https.HttpsError(
         'not-found',
@@ -412,23 +424,51 @@ export const createUpiPayment = callableHttps.onCall(async (data, context) => {
     // ---------------------------------------------------------------------
     if (request.platformCutTaken === true) {
       return {
-        alreadySettled: true,
-        youPay: false,
-        studentPays: false,
-        payer: 'none',
-        amount: 0,
-        feePercentage: 0,
-        payeeVpa: PLATFORM_UPI_VPA,
-        payeeName: PLATFORM_UPI_NAME,
-        transactionRef: '',
-        uri: '',
-        message:
-          'The platform fee for this booking has already been paid. The rent ' +
-          'is settled directly with the room owner.',
+        autoClosed: false as const,
+        response: {
+          alreadySettled: true,
+          youPay: false,
+          studentPays: false,
+          payer: 'none',
+          amount: 0,
+          feePercentage: 0,
+          payeeVpa: PLATFORM_UPI_VPA,
+          payeeName: PLATFORM_UPI_NAME,
+          transactionRef: '',
+          uri: '',
+          message:
+            'The platform fee for this booking has already been paid. The rent ' +
+            'is settled directly with the room owner.',
+        },
       };
     }
 
     const status = String(request.status || '');
+    if (status === 'autoClosed') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'This booking request was closed automatically',
+      );
+    }
+
+    // An unpaid request whose 24-hour payment window passed is closed here
+    // instead of handing out a fresh UPI intent. The closure is committed
+    // first; the error is thrown after the transaction below.
+    const payment = paymentSnapshot.exists
+      ? (paymentSnapshot.data() as Record<string, any>)
+      : null;
+    if (
+      isRequestExpiredUnpaid(request, Date.now()) &&
+      !paymentIsAwaitingSettlement(payment)
+    ) {
+      transaction.update(requestRef, autoCloseRequestUpdates('timeout'));
+      return {
+        autoClosed: true as const,
+        request: { ...request, requestId },
+        response: null,
+      };
+    }
+
     if (status !== 'studentConfirmed') {
       throw new functions.https.HttpsError(
         'failed-precondition',
@@ -492,69 +532,87 @@ export const createUpiPayment = callableHttps.onCall(async (data, context) => {
     // becoming a free booking.
     if (percentage === 0) {
       return {
-        alreadySettled: false,
-        feeWaived: true,
-        youPay: false,
-        studentPays: false,
-        payer: 'none',
-        amount: 0,
-        feePercentage: percentage,
-        payeeVpa: PLATFORM_UPI_VPA,
-        payeeName: PLATFORM_UPI_NAME,
-        transactionRef: '',
-        uri: '',
-        message:
-          'No platform fee is due for this booking. Submit it for admin ' +
-          'verification without a transaction reference.',
+        autoClosed: false as const,
+        response: {
+          alreadySettled: false,
+          feeWaived: true,
+          youPay: false,
+          studentPays: false,
+          payer: 'none',
+          amount: 0,
+          feePercentage: percentage,
+          payeeVpa: PLATFORM_UPI_VPA,
+          payeeName: PLATFORM_UPI_NAME,
+          transactionRef: '',
+          uri: '',
+          message:
+            'No platform fee is due for this booking. Submit it for admin ' +
+            'verification without a transaction reference.',
+        },
       };
     }
 
     const callerPays = payer === 'owner' ? isOwner : isStudent;
     if (!callerPays) {
       return {
-        alreadySettled: false,
-        youPay: false,
-        studentPays: payer === 'student',
-        payer,
-        amount,
-        feePercentage: percentage,
-        payeeVpa: PLATFORM_UPI_VPA,
-        payeeName: PLATFORM_UPI_NAME,
-        transactionRef: '',
-        uri: '',
-        message:
-          payer === 'owner'
-            ? `The ${percentage}% StayServe platform fee ` +
-              `(₹${amount}) is paid by the room owner. You only pay the rent ` +
-              'directly with the owner.'
-            : `The ${percentage}% StayServe platform fee ` +
-              `(₹${amount}) is paid by the student. You only pay the rent ` +
-              'directly with the student.',
+        autoClosed: false as const,
+        response: {
+          alreadySettled: false,
+          youPay: false,
+          studentPays: payer === 'student',
+          payer,
+          amount,
+          feePercentage: percentage,
+          payeeVpa: PLATFORM_UPI_VPA,
+          payeeName: PLATFORM_UPI_NAME,
+          transactionRef: '',
+          uri: '',
+          message:
+            payer === 'owner'
+              ? `The ${percentage}% StayServe platform fee ` +
+                `(₹${amount}) is paid by the room owner. You only pay the rent ` +
+                'directly with the owner.'
+              : `The ${percentage}% StayServe platform fee ` +
+                `(₹${amount}) is paid by the student. You only pay the rent ` +
+                'directly with the student.',
+        },
       };
     }
 
     const transactionRef = `SS${requestId.replace(/[^A-Za-z0-9]/g, '').slice(-12)}`;
 
     return {
-      alreadySettled: false,
-      youPay: true,
-      studentPays: payer === 'student',
-      payer,
-      uri: buildUpiUri({
+      autoClosed: false as const,
+      response: {
+        alreadySettled: false,
+        youPay: true,
+        studentPays: payer === 'student',
+        payer,
+        uri: buildUpiUri({
+          payeeVpa: PLATFORM_UPI_VPA,
+          payeeName: PLATFORM_UPI_NAME,
+          amount,
+          transactionRef,
+          transactionNote: `StayServe fee ${requestId}`,
+        }),
+        amount,
+        feePercentage: percentage,
         payeeVpa: PLATFORM_UPI_VPA,
         payeeName: PLATFORM_UPI_NAME,
-        amount,
         transactionRef,
-        transactionNote: `StayServe fee ${requestId}`,
-      }),
-      amount,
-      feePercentage: percentage,
-      payeeVpa: PLATFORM_UPI_VPA,
-      payeeName: PLATFORM_UPI_NAME,
-      transactionRef,
-      message: '',
+        message: '',
+      },
     };
   });
+
+  if (outcome.autoClosed) {
+    await notifyAutoClosedRequests([outcome.request], 'timeout');
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'This booking request was closed automatically because the platform fee was not paid within 24 hours.',
+    );
+  }
+  return outcome.response;
 });
 
 /**
@@ -630,7 +688,7 @@ export const submitPayment = callableHttps.onCall(async (data, context) => {
   // transaction may be stale by the time the payment is committed; using it
   // could record an old amount, payer or tenant in the payment document.
   // ---------------------------------------------------------------------
-  const submissionDetails = await db.runTransaction(async (transaction) => {
+  const outcome = await db.runTransaction(async (transaction) => {
     // Every read happens before the first write — a transaction may not read
     // a document it has already written.
     const requestSnapshot = await transaction.get(ref);
@@ -808,6 +866,34 @@ export const submitPayment = callableHttps.onCall(async (data, context) => {
       );
     }
 
+    if (freshStatus === 'autoClosed') {
+      throw new functions.https.HttpsError(
+        'failed-precondition',
+        'This booking request was closed automatically and can no longer accept a payment',
+      );
+    }
+
+    // An unpaid request whose 24-hour payment window passed is closed here
+    // instead of recording a late submission. The closure is committed first
+    // and the caller is told after the transaction below. It runs before the
+    // reference and payer checks so an expired request still closes when the
+    // caller omitted a reference or opened the sheet before the deadline.
+    if (
+      isRequestExpiredUnpaid(fresh, Date.now()) &&
+      !paymentIsAwaitingSettlement(
+        paymentSnapshot.exists
+          ? (paymentSnapshot.data() as Record<string, any>)
+          : null,
+      )
+    ) {
+      transaction.update(ref, autoCloseRequestUpdates('timeout'));
+      return {
+        autoClosed: true as const,
+        request: { ...fresh, requestId },
+        details: null,
+      };
+    }
+
     // A waived fee needs no money and no transaction reference. Every other
     // payment needs a reference and may only be submitted by the agreed
     // payer.
@@ -919,8 +1005,17 @@ export const submitPayment = callableHttps.onCall(async (data, context) => {
       updatedAt: firestore.FieldValue.serverTimestamp(),
     });
 
-    return details;
+    return { autoClosed: false as const, details, request: null };
   });
+
+  if (outcome.autoClosed) {
+    await notifyAutoClosedRequests([outcome.request!], 'timeout');
+    throw new functions.https.HttpsError(
+      'failed-precondition',
+      'This booking request was closed automatically because the platform fee was not paid within 24 hours.',
+    );
+  }
+  const submissionDetails = outcome.details!;
 
   const {
     amount,
@@ -1055,7 +1150,7 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
   // The transaction re-reads the payment, so the second decision is
   // refused: only one of them may commit.
   // ---------------------------------------------------------------------
-  const { request, amount } = await db.runTransaction(async (transaction) => {
+  const { request, amount, autoClosedRequests } = await db.runTransaction(async (transaction) => {
     // The caller's live administrator role is checked in the same
     // transaction as the payment decision. A concurrent demotion or ban
     // therefore serializes with this verification.
@@ -1275,6 +1370,15 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
         }
       }
 
+      // An automatically closed request can never be activated. Its
+      // submitted payment may only be rejected by the admin.
+      if (!wasAlreadyActive && requestStatus === 'autoClosed') {
+        throw new functions.https.HttpsError(
+          'failed-precondition',
+          'This booking request was closed automatically — reject the payment instead',
+        );
+      }
+
       // Only a confirmed, non-active booking may be activated. An already
       // active legacy record is idempotent, but it must not be counted a
       // second time.
@@ -1299,6 +1403,32 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
           throw new functions.https.HttpsError(
             'failed-precondition',
             roomBookingRejectionMessage(eligibility.reason),
+          );
+        }
+      }
+
+      // If this activation takes the last free slot of the room, every
+      // other accepted request for the same room can no longer be honoured.
+      // They are read here (before any write happens) and closed in the same
+      // transaction, so the room is never promised to two students.
+      let otherAcceptedRequests: firestore.QueryDocumentSnapshot[] = [];
+      if (!wasAlreadyActive && roomSnapshot && roomSnapshot.exists) {
+        const capacityState = readRoomCapacityState(
+          roomSnapshot.data() || {},
+        );
+        if (
+          capacityState &&
+          capacityState.currentOccupancy + 1 >= capacityState.capacity
+        ) {
+          const acceptedSnapshot = await transaction.get(
+            db
+              .collection('joinRequests')
+              .where('roomId', '==', roomId)
+              .where('status', 'in', AWAITING_PAYMENT_STATUSES)
+              .orderBy('createdAt', 'desc'),
+          );
+          otherAcceptedRequests = acceptedSnapshot.docs.filter(
+            (doc) => doc.id !== requestId,
           );
         }
       }
@@ -1338,6 +1468,18 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
         );
       }
 
+      const roomTakenClosures: Record<string, any>[] = [];
+      for (const otherDoc of otherAcceptedRequests) {
+        transaction.update(
+          otherDoc.ref,
+          autoCloseRequestUpdates('roomTaken'),
+        );
+        roomTakenClosures.push({
+          ...(otherDoc.data() as Record<string, any>),
+          requestId: String(otherDoc.get('requestId') || otherDoc.id),
+        });
+      }
+
       transaction.set(
         paymentRef,
         {
@@ -1349,7 +1491,12 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
         { merge: true },
       );
 
-      return { request, amount: paymentAmount, activated: !wasAlreadyActive };
+      return {
+        request,
+        amount: paymentAmount,
+        activated: !wasAlreadyActive,
+        autoClosedRequests: roomTakenClosures,
+      };
     }
 
     // -------------------------------------------------------------------
@@ -1388,6 +1535,13 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
       canChangeRequest,
     );
     const rollsBackActiveBooking = nextStatus !== null && wasAlreadyActive;
+    // An automatically closed request keeps its terminal status, but the
+    // rejected payment fields on it must be cleared so the request no longer
+    // looks like it is waiting for the administrator.
+    const clearsAutoClosedPayment =
+      nextStatus === null &&
+      requestStatus === 'autoClosed' &&
+      canChangeRequest;
 
     if (nextStatus !== null) {
       transaction.update(requestRef, {
@@ -1402,14 +1556,29 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
         advanceUpiTransactionId: null,
         updatedAt: firestore.FieldValue.serverTimestamp(),
       });
+    } else if (clearsAutoClosedPayment) {
+      transaction.update(requestRef, {
+        advancePaid: false,
+        advancePaymentStatus: status,
+        advancePaidAt: null,
+        platformCutTaken: false,
+        advancePaymentReference: null,
+        advancePaymentMethod: null,
+        advanceUpiTransactionId: null,
+        updatedAt: firestore.FieldValue.serverTimestamp(),
+      });
+    }
 
-      if (invoiceSnapshot && invoiceSnapshot.exists) {
-        transaction.update(invoiceRef, {
-          status: 'cancelled',
-          cancelledAt: firestore.FieldValue.serverTimestamp(),
-          updatedAt: firestore.FieldValue.serverTimestamp(),
-        });
-      }
+    if (
+      (nextStatus !== null || clearsAutoClosedPayment) &&
+      invoiceSnapshot &&
+      invoiceSnapshot.exists
+    ) {
+      transaction.update(invoiceRef, {
+        status: 'cancelled',
+        cancelledAt: firestore.FieldValue.serverTimestamp(),
+        updatedAt: firestore.FieldValue.serverTimestamp(),
+      });
     }
 
     if (
@@ -1433,15 +1602,33 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
       });
     }
 
-    return { request, amount: paymentAmount, activated: false };
+    return {
+      request,
+      amount: paymentAmount,
+      activated: false,
+      autoClosedRequests: [] as Record<string, any>[],
+    };
   });
+
+  if (autoClosedRequests.length > 0) {
+    await notifyAutoClosedRequests(autoClosedRequests, 'roomTaken');
+  }
+
+  const requestStatus = String(request.status || '');
+  const requestStaysClosed =
+    !approve &&
+    !isActiveBookingStatus(requestStatus) &&
+    ['cancelled', 'rejected', 'autoClosed'].includes(requestStatus);
 
   await notifyUser(
     request.studentId,
     approve ? 'Payment verified' : 'Payment could not be verified',
     approve
       ? `The ₹${amount} platform fee has been verified. The owner has been notified.`
-      : `We could not verify your ₹${amount} payment${note ? `: ${note}` : '.'} Please check the reference and try again.`,
+      : `We could not verify your ₹${amount} payment${note ? `: ${note}` : '.'} ` +
+          (requestStaysClosed
+            ? 'The booking request is closed and remains closed.'
+            : 'Please check the reference and try again.'),
     approve ? 'invoicePaid' : 'adminReview',
     { requestId, roomId: request.roomId, amount: String(amount) },
   );
@@ -1453,7 +1640,10 @@ export const verifyPayment = callableHttps.onCall(async (data, context) => {
       ? `The ₹${amount} platform fee for request ${requestId} has been verified. ` +
         'From now on the rent is settled directly between you and the student.'
       : `The ₹${amount} platform fee for request ${requestId} could not be ` +
-        `verified${note ? `: ${note}` : '.'} The booking has been put on hold.`,
+        `verified${note ? `: ${note}` : '.'} ` +
+        (requestStaysClosed
+          ? 'The booking request is closed and remains closed.'
+          : 'The booking has been put on hold.'),
     approve ? 'invoicePaid' : 'adminReview',
     { requestId, roomId: request.roomId, amount: String(amount) },
   );

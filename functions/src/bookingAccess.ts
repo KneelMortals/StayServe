@@ -170,13 +170,121 @@ export function paymentAlreadyMade(request: Record<string, any>): boolean {
 }
 
 /**
+ * How long a booking request may stay unpaid after the owner accepted it.
+ *
+ * The platform-fee payment window starts when the owner accepts the request
+ * (`ownerConfirmedAt`). If an older document has no acceptance timestamp,
+ * its creation time is used, so the clock can never be skipped forever.
+ */
+export const BOOKING_PAYMENT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The accepted request states in which the platform-fee payment is due.
+ *
+ * The legacy snake-case spellings are included because old documents may
+ * still carry them.
+ */
+export const AWAITING_PAYMENT_STATUSES = [
+  'ownerConfirmed',
+  'owner_confirmed',
+  'studentConfirmed',
+  'student_confirmed',
+];
+
+/**
  * The request states in which a booking is over for good.
  *
- * A cancelled or a declined request can never become a live booking again.
- * The records which belong to it are therefore **history**, not live booking
- * data — as long as no money is still waiting for its settlement.
+ * A cancelled, declined or automatically closed request can never become a
+ * live booking again. The records which belong to it are therefore
+ * **history**, not live booking data — as long as no money is still waiting
+ * for its settlement.
  */
-export const TERMINAL_BOOKING_STATUSES = ['cancelled', 'rejected'];
+export const TERMINAL_BOOKING_STATUSES = ['cancelled', 'rejected', 'autoClosed'];
+
+/** Reads a Firestore timestamp-like value into epoch milliseconds. */
+export function timestampMillis(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (value instanceof Date) {
+    const time = value.getTime();
+    return Number.isFinite(time) ? time : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric)) return numeric;
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (typeof value === 'object') {
+    const candidate = value as Record<string, any>;
+    if (typeof candidate.toMillis === 'function') {
+      const millis = Number(candidate.toMillis());
+      if (Number.isFinite(millis)) return millis;
+    }
+    const seconds = Number(candidate.seconds ?? candidate._seconds);
+    if (Number.isFinite(seconds)) {
+      const nanos = Number(candidate.nanoseconds ?? candidate._nanoseconds ?? 0);
+      return (
+        seconds * 1000 +
+        Math.floor((Number.isFinite(nanos) ? nanos : 0) / 1e6)
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * The moment the 24-hour payment window starts.
+ *
+ * The owner's acceptance is the anchor. A legacy document without
+ * `ownerConfirmedAt` falls back to its creation time.
+ */
+export function paymentDeadlineAnchorMs(
+  request: Record<string, any>,
+): number | null {
+  return (
+    timestampMillis(request.ownerConfirmedAt) ??
+    timestampMillis(request.createdAt)
+  );
+}
+
+/**
+ * Whether a booking request is past its 24-hour payment window and still
+ * unpaid.
+ *
+ * Only accepted, not-yet-active requests with no payment activity qualify.
+ * A submitted or verified payment is handled by the administrator and must
+ * never be auto-closed by the payment timeout.
+ */
+export function isRequestExpiredUnpaid(
+  request: Record<string, any>,
+  nowMs: number,
+): boolean {
+  const status = String(request.status || '').trim();
+  if (AWAITING_PAYMENT_STATUSES.indexOf(status) < 0) return false;
+  if (paymentAlreadyMade(request)) return false;
+
+  const anchor = paymentDeadlineAnchorMs(request);
+  if (anchor === null) return false;
+  return nowMs >= anchor + BOOKING_PAYMENT_WINDOW_MS;
+}
+
+/**
+ * Whether a payment document is still waiting for the administrator (or has
+ * already been settled). Such a payment must not be closed by the timeout
+ * sweep or by a lazy expiry guard.
+ */
+export function paymentIsAwaitingSettlement(
+  payment: Record<string, any> | null | undefined,
+): boolean {
+  if (!payment) return false;
+  const status = String(payment.status || '').trim();
+  return status === 'submitted' || status === 'verified';
+}
 
 /**
  * Whether a booking request still keeps an account from being deleted.

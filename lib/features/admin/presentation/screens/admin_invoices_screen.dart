@@ -47,15 +47,19 @@ class _AdminInvoicesTab extends ConsumerWidget {
     return invoicesAsync.when(
       data: (invoices) {
         if (invoices.isEmpty) {
-          return Center(child: Text('No ${status.label.toLowerCase()} invoices'));
+          return Center(
+            child: Text('No ${status.label.toLowerCase()} invoices'),
+          );
         }
         return ListView.builder(
           padding: const EdgeInsets.all(AppSpacing.md),
           itemCount: invoices.length,
           itemBuilder: (context, index) => _AdminInvoiceCard(
             invoice: invoices[index],
-            onMarkPaid: () => _showMarkPaidDialog(context, ref, invoices[index]),
-            onCancel: () => _confirmCancelInvoice(context, ref, invoices[index]),
+            onMarkPaid: () =>
+                _showMarkPaidDialog(context, ref, invoices[index]),
+            onCancel: () =>
+                _confirmCancelInvoice(context, ref, invoices[index]),
             onTap: () => context.push('/invoice/${invoices[index].invoiceId}'),
           ),
         );
@@ -65,7 +69,11 @@ class _AdminInvoicesTab extends ConsumerWidget {
     );
   }
 
-  void _showMarkPaidDialog(BuildContext context, WidgetRef ref, CommissionInvoiceModel invoice) {
+  void _showMarkPaidDialog(
+    BuildContext context,
+    WidgetRef ref,
+    CommissionInvoiceModel invoice,
+  ) {
     final screenContext = context;
 
     showDialog<_InvoicePayment>(
@@ -77,9 +85,13 @@ class _AdminInvoicesTab extends ConsumerWidget {
           .read(adminControllerProvider.notifier)
           .markInvoicePaid(
             invoice.invoiceId,
-            paymentReference: payment.reference.isNotEmpty ? payment.reference : null,
+            paymentReference: payment.reference.isNotEmpty
+                ? payment.reference
+                : null,
             paymentMethod: payment.method.isNotEmpty ? payment.method : null,
-            upiTransactionId: payment.upiTransactionId.isNotEmpty ? payment.upiTransactionId : null,
+            upiTransactionId: payment.upiTransactionId.isNotEmpty
+                ? payment.upiTransactionId
+                : null,
           );
       if (!screenContext.mounted) return;
       if (screenContext.showErrorIfAny(error)) return;
@@ -87,7 +99,11 @@ class _AdminInvoicesTab extends ConsumerWidget {
     });
   }
 
-  void _confirmCancelInvoice(BuildContext context, WidgetRef ref, CommissionInvoiceModel invoice) {
+  void _confirmCancelInvoice(
+    BuildContext context,
+    WidgetRef ref,
+    CommissionInvoiceModel invoice,
+  ) {
     final screenContext = context;
 
     showDialog<bool>(
@@ -156,10 +172,15 @@ class _MarkInvoicePaidDialogState extends State<_MarkInvoicePaidDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('Invoice: ${invoice.invoiceId}', style: theme.textTheme.titleSmall),
             Text(
-              'Amount: ₹${invoice.commissionAmount.toInt()}',
-              style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.primary),
+              'Invoice: ${invoice.invoiceId}',
+              style: theme.textTheme.titleSmall,
+            ),
+            Text(
+              'Amount: ${AppFormatters.formatCurrency(invoice.commissionAmount)}',
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: theme.colorScheme.primary,
+              ),
             ),
             const SizedBox(height: AppSpacing.md),
             TextField(
@@ -217,7 +238,9 @@ class _ConfirmCancelInvoiceDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('Cancel Invoice'),
-      content: Text('Are you sure you want to cancel invoice ${invoice.invoiceId}?'),
+      content: Text(
+        'Are you sure you want to cancel invoice ${invoice.invoiceId}?',
+      ),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
@@ -293,14 +316,19 @@ class _AdminInvoiceCard extends StatelessWidget {
                   ),
                   const SizedBox(width: AppSpacing.sm),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
                     decoration: BoxDecoration(
                       color: status.container,
                       borderRadius: BorderRadius.circular(AppBorderRadius.full),
                     ),
                     child: Text(
                       invoice.status.label,
-                      style: theme.textTheme.labelSmall?.copyWith(color: status.onAccent),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: status.onAccent,
+                      ),
                     ),
                   ),
                 ],
@@ -319,7 +347,7 @@ class _AdminInvoiceCard extends StatelessWidget {
                     children: [
                       Text('Monthly Rent', style: theme.textTheme.bodySmall),
                       Text(
-                        '₹${invoice.monthlyRent.toInt()}',
+                        AppFormatters.formatCurrency(invoice.monthlyRent),
                         style: theme.textTheme.titleMedium,
                       ),
                     ],
@@ -328,11 +356,11 @@ class _AdminInvoiceCard extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Commission (${invoice.commissionPercentage.toInt()}%)',
+                        'Commission (${invoice.commissionPercentage.toStringAsFixed(0)}%)',
                         style: theme.textTheme.bodySmall,
                       ),
                       Text(
-                        '₹${invoice.commissionAmount.toInt()}',
+                        AppFormatters.formatCurrency(invoice.commissionAmount),
                         style: theme.textTheme.titleMedium?.copyWith(
                           color: theme.colorScheme.primary,
                         ),
@@ -343,9 +371,17 @@ class _AdminInvoiceCard extends StatelessWidget {
               ),
               if (invoice.paidAt != null) ...[
                 const SizedBox(height: AppSpacing.sm),
-                Text('Paid on: ${_formatDate(invoice.paidAt!)}', style: theme.textTheme.bodySmall?.copyWith(color: Colors.green)),
+                Text(
+                  'Paid on: ${_formatDate(invoice.paidAt!)}',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: Colors.green,
+                  ),
+                ),
                 if (invoice.paymentReference != null)
-                  Text('Ref: ${invoice.paymentReference}', style: theme.textTheme.bodySmall),
+                  Text(
+                    'Ref: ${invoice.paymentReference}',
+                    style: theme.textTheme.bodySmall,
+                  ),
               ],
               if (invoice.status == InvoiceStatus.pending) ...[
                 const SizedBox(height: AppSpacing.md),

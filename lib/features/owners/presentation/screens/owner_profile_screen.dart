@@ -19,10 +19,11 @@ class OwnerProfileScreen extends ConsumerWidget {
     // The profile screen has to show the live value, not the 30 % fallback
     // constant, otherwise an owner is told the wrong fee after the admin
     // changes it.
-    final feePercentage =
-        (ref.watch(platformSettingsProvider).valueOrNull ??
-                PlatformSettings.fallback)
-            .feePercentage;
+    final settings =
+        ref.watch(platformSettingsProvider).valueOrNull ??
+        PlatformSettings.fallback;
+    final feePercentage = settings.feePercentage;
+    final ownerPaysFee = settings.ownerPays;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profile')),
@@ -68,7 +69,8 @@ class OwnerProfileScreen extends ConsumerWidget {
               title: 'Platform fee',
               subtitle:
                   '${feePercentage.toStringAsFixed(0)}% — paid once, on the first payment',
-              onTap: () => _showPlatformFee(context, feePercentage),
+              onTap: () =>
+                  _showPlatformFee(context, feePercentage, ownerPaysFee),
             ),
           ]),
           _buildSection(context, 'Settings', [
@@ -211,7 +213,12 @@ class OwnerProfileScreen extends ConsumerWidget {
   /// StayServe UPI, and it is charged **once** — on the first payment of a
   /// booking. Every later payment goes straight from the student to the
   /// owner.
-  void _showPlatformFee(BuildContext context, double feePercentage) {
+  void _showPlatformFee(
+    BuildContext context,
+    double feePercentage,
+    bool ownerPaysFee,
+  ) {
+    final percent = feePercentage.toStringAsFixed(0);
     showDialog(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -223,18 +230,35 @@ class OwnerProfileScreen extends ConsumerWidget {
             children: [
               Text(
                 'StayServe charges a '
-                '${feePercentage.toStringAsFixed(0)}% '
+                '$percent% '
                 'platform fee. It is taken **once** — on the first payment of '
-                'a booking. From the second payment on, the rent is settled '
-                'directly between you and the student.',
+                'a booking. '
+                '${ownerPaysFee ? 'As the room owner, you pay this fee.' : 'The student pays this fee — you never pay it.'} '
+                'From the second payment on, the rent is settled directly '
+                'between you and the student.',
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                ownerPaysFee
+                    ? 'How it works: you accept the request → the student '
+                          'confirms → you pay the $percent% fee to our UPI → '
+                          'an admin verifies it → the room is activated.'
+                    : 'How it works: you accept the request → the student '
+                          'confirms → the student pays the $percent% fee to '
+                          'our UPI → an admin verifies it → the room is '
+                          'activated. You never have to collect the platform '
+                          'fee yourself.',
               ),
               const SizedBox(height: AppSpacing.md),
               const Text('Our UPI'),
               SelectableText(AppConstants.platformUpiVpa),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'You do not have to upload your own UPI id — the fee is '
-                'settled on this address.',
+                ownerPaysFee
+                    ? 'You do not have to upload your own UPI id — the fee is '
+                          'settled on this address.'
+                    : 'The student settles the platform fee on this address; '
+                          'you never have to upload your own UPI id.',
                 style: Theme.of(dialogContext).textTheme.bodySmall,
               ),
             ],

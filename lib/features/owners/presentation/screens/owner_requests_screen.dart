@@ -632,7 +632,7 @@ class _JoinRequestCard extends ConsumerWidget {
     late final IconData icon;
     late final Color color;
     late final String title;
-    late final String subtitle;
+    late String subtitle;
 
     switch (request.status) {
       case JoinRequestStatus.pending:
@@ -712,6 +712,24 @@ class _JoinRequestCard extends ConsumerWidget {
           color = statusColors(context, StatusTone.neutral).accent;
           title = 'Request cancelled';
           subtitle = 'This request is closed and no longer needs a payment.';
+        }
+        break;
+      case JoinRequestStatus.autoClosed:
+        icon = Icons.event_busy_outlined;
+        color = statusColors(context, StatusTone.neutral).accent;
+        title = request.autoCloseReason == 'roomTaken'
+            ? 'Request auto-closed — room taken'
+            : 'Request auto-closed — payment window expired';
+        subtitle = request.autoCloseReason == 'roomTaken'
+            ? 'Another student paid for this room first, so this request was '
+                  'closed automatically. No platform fee is due.'
+            : 'The platform fee was not paid within 24 hours of your '
+                  'acceptance, so this request was closed automatically. No '
+                  'platform fee is due.';
+        if (paymentStatus == PaymentStatus.submitted) {
+          subtitle +=
+              ' A payment submitted before closure will be rejected by the '
+              'admin.';
         }
         break;
     }

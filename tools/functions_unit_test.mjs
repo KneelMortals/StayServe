@@ -50,6 +50,9 @@ const {
   buildPaymentSubmissionRequestUpdates,
 } = require(path.join(ROOT, 'functions', 'lib', 'bookings.js'));
 const {
+  BOOKING_PAYMENT_WINDOW_MS,
+  AWAITING_PAYMENT_STATUSES,
+  TERMINAL_BOOKING_STATUSES,
   ownerHasAccepted,
   paymentAlreadyMade,
   canStudentCancelBooking,
@@ -58,7 +61,15 @@ const {
   canActAsRoomOwner,
   hasValidBookingParties,
   paymentMatchesBookingRequest,
+  requestBlocksAccountDeletion,
+  timestampMillis,
+  paymentDeadlineAnchorMs,
+  isRequestExpiredUnpaid,
+  paymentIsAwaitingSettlement,
 } = require(path.join(ROOT, 'functions', 'lib', 'bookingAccess.js'));
+const {
+  autoCloseNotificationBody,
+} = require(path.join(ROOT, 'functions', 'lib', 'autoClose.js'));
 const {
   canCompleteRegistration,
   canClaimRegistrationRole,
@@ -599,6 +610,249 @@ check(
   'an unknown request state may not be withdrawn',
   canStudentCancelBooking('unknown', {}),
   false,
+);
+
+// ---------------------------------------------------------------------------
+section('the 24-hour auto-close of unpaid booking requests');
+
+const HOUR = 60 * 60 * 1000;
+const acceptedAt = new Date('2026-12-01T10:00:00.000Z');
+
+check('the payment window is 24 hours', BOOKING_PAYMENT_WINDOW_MS, 24 * HOUR);
+check(
+  'both accepted states are awaiting payment',
+  AWAITING_PAYMENT_STATUSES,
+  ['ownerConfirmed', 'owner_confirmed', 'studentConfirmed', 'student_confirmed'],
+);
+check(
+  'autoClosed is a terminal booking state',
+  TERMINAL_BOOKING_STATUSES.includes('autoClosed'),
+  true,
+);
+check(
+  'a date is read into epoch milliseconds',
+  timestampMillis(acceptedAt),
+  acceptedAt.getTime(),
+);
+check('a numeric timestamp is read as milliseconds', timestampMillis(1234), 1234);
+check(
+  'an ISO timestamp string is parsed',
+  timestampMillis('2026-12-01T10:00:00.000Z'),
+  acceptedAt.getTime(),
+);
+check(
+  'a Firestore-style timestamp with toMillis is read',
+  timestampMillis({ toMillis: () => acceptedAt.getTime() }),
+  acceptedAt.getTime(),
+);
+check(
+  'a Firestore-style timestamp with seconds is read',
+  timestampMillis({ seconds: acceptedAt.getTime() / 1000, nanoseconds: 0 }),
+  acceptedAt.getTime(),
+);
+check('a malformed timestamp is refused', timestampMillis('not-a-date'), null);
+check('a missing timestamp is refused', timestampMillis(undefined), null);
+
+check(
+  'the acceptance time anchors the payment window',
+  paymentDeadlineAnchorMs({
+    createdAt: new Date('2026-12-01T08:00:00.000Z'),
+    ownerConfirmedAt: acceptedAt,
+  }),
+  acceptedAt.getTime(),
+);
+check(
+  'a legacy request without ownerConfirmedAt falls back to createdAt',
+  paymentDeadlineAnchorMs({
+    createdAt: new Date('2026-12-01T08:00:00.000Z'),
+  }),
+  new Date('2026-12-01T08:00:00.000Z').getTime(),
+);
+
+const acceptedUnpaid = {
+  status: 'ownerConfirmed',
+  ownerConfirmedAt: acceptedAt,
+  createdAt: new Date('2026-11-30T10:00:00.000Z'),
+};
+check(
+  'an accepted unpaid request is still open one minute before 24 hours',
+  isRequestExpiredUnpaid(acceptedUnpaid, acceptedAt.getTime() + 24 * HOUR - 60000),
+  false,
+);
+check(
+  'an accepted unpaid request expires at exactly 24 hours',
+  isRequestExpiredUnpaid(acceptedUnpaid, acceptedAt.getTime() + 24 * HOUR),
+  true,
+);
+check(
+  'an accepted unpaid request is expired after 25 hours',
+  isRequestExpiredUnpaid(acceptedUnpaid, acceptedAt.getTime() + 25 * HOUR),
+  true,
+);
+check(
+  'a student-confirmed unpaid request also expires after 24 hours',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, status: 'studentConfirmed' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  true,
+);
+check(
+  'a legacy owner_confirmed request also expires',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, status: 'owner_confirmed' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  true,
+);
+check(
+  'a legacy student_confirmed request also expires',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, status: 'student_confirmed' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  true,
+);
+check(
+  'a pending request never expires before the owner accepts it',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, status: 'pending' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  false,
+);
+check(
+  'an active booking is never auto-closed by the timeout',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, status: 'adminReviewed' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  false,
+);
+check(
+  'a cancelled request stays cancelled',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, status: 'cancelled' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  false,
+);
+check(
+  'a request with a submitted payment is not expired unpaid',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, advancePaymentStatus: 'submitted' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  false,
+);
+check(
+  'a request with a verified payment is not expired unpaid',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, advancePaymentStatus: 'verified' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  false,
+);
+check(
+  'a request with advancePaid is not expired unpaid',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, advancePaid: true },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  false,
+);
+check(
+  'a request whose payment was rejected can expire again',
+  isRequestExpiredUnpaid(
+    { ...acceptedUnpaid, advancePaymentStatus: 'rejected' },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  true,
+);
+check(
+  'a legacy request uses createdAt when ownerConfirmedAt is absent',
+  isRequestExpiredUnpaid(
+    {
+      status: 'ownerConfirmed',
+      createdAt: new Date('2026-12-01T10:00:00.000Z'),
+    },
+    acceptedAt.getTime() + 25 * HOUR,
+  ),
+  true,
+);
+check(
+  'a request with no timestamps never expires by accident',
+  isRequestExpiredUnpaid({ status: 'ownerConfirmed' }, Date.now()),
+  false,
+);
+check(
+  'the payment record protects a submitted payment',
+  paymentIsAwaitingSettlement({ status: 'submitted' }),
+  true,
+);
+check(
+  'the payment record protects a verified payment',
+  paymentIsAwaitingSettlement({ status: 'verified' }),
+  true,
+);
+check(
+  'a rejected payment record does not protect the request',
+  paymentIsAwaitingSettlement({ status: 'rejected' }),
+  false,
+);
+check(
+  'a missing payment record does not protect the request',
+  paymentIsAwaitingSettlement(null),
+  false,
+);
+check(
+  'an auto-closed unpaid request does not block account deletion',
+  requestBlocksAccountDeletion({ status: 'autoClosed' }),
+  false,
+);
+check(
+  'an auto-closed request with a submitted payment blocks account deletion',
+  requestBlocksAccountDeletion({
+    status: 'autoClosed',
+    advancePaymentStatus: 'submitted',
+  }),
+  true,
+);
+check(
+  'an auto-closed request with a rejected payment does not block deletion',
+  requestBlocksAccountDeletion({
+    status: 'autoClosed',
+    advancePaymentStatus: 'rejected',
+  }),
+  false,
+);
+check(
+  'an auto-closed request does not change an unrelated role change',
+  roleChangeRequestEffect('student', 'owner', { status: 'autoClosed' }),
+  'keep',
+);
+check(
+  'an auto-closed request with a submitted payment still blocks a role change',
+  roleChangeRequestEffect('student', 'owner', {
+    status: 'autoClosed',
+    advancePaymentStatus: 'submitted',
+  }),
+  'block-payment',
+);
+check(
+  'the timeout notification explains the 24-hour window',
+  autoCloseNotificationBody('timeout', true).includes('24 hours'),
+  true,
+);
+check(
+  'the room-taken notification explains another student paid',
+  autoCloseNotificationBody('roomTaken', true).includes('another student paid'),
+  true,
+);
+check(
+  'the owner is told another student paid for the room',
+  autoCloseNotificationBody('roomTaken', false).includes('another student paid'),
+  true,
 );
 
 // ---------------------------------------------------------------------------

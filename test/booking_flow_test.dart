@@ -15,6 +15,7 @@ import 'package:stayserve/features/messaging/presentation/providers/messaging_pr
 import 'package:stayserve/features/students/presentation/providers/student_providers.dart';
 import 'package:stayserve/features/students/presentation/screens/room_detail_screen.dart';
 import 'package:stayserve/firebase/functions/functions_service.dart';
+import 'package:stayserve/firebase/settings/platform_settings.dart';
 import 'package:stayserve/firebase/student/student_join_request_repository.dart';
 import 'package:stayserve/firebase/student/student_repository.dart';
 import 'package:stayserve/models/interaction_model.dart';
@@ -125,14 +126,14 @@ class _FakeStudentRepository extends StudentRepository {
   }
 }
 
-RoomModel _room() {
+RoomModel _room({double monthlyRent = 12000}) {
   final now = DateTime(2026, 1, 1);
   return RoomModel(
     roomId: 'room-1',
     ownerId: 'owner-1',
     title: 'Test room',
     description: 'A room for the test',
-    monthlyRent: 12000,
+    monthlyRent: monthlyRent,
     securityDeposit: 30000,
     location: const Location(city: 'Bengaluru', state: 'Karnataka'),
     roomType: RoomType.single,
@@ -178,6 +179,8 @@ Future<void> _pumpRoom(
   required _FakeStudentRepository studentRepository,
   required MockUser user,
   GoRouter? router,
+  double monthlyRent = 12000,
+  List<Override> extraOverrides = const [],
 }) async {
   final goRouter =
       router ??
@@ -203,7 +206,9 @@ Future<void> _pumpRoom(
         currentUserProvider.overrideWithValue(user),
         currentUserRoleProvider.overrideWithValue(UserRole.student),
         authStateProvider.overrideWith((ref) => Stream.value(user)),
-        roomProvider.overrideWith((ref, roomId) => Stream.value(_room())),
+        roomProvider.overrideWith(
+          (ref, roomId) => Stream.value(_room(monthlyRent: monthlyRent)),
+        ),
         userLocationProvider.overrideWith(_FakeLocationNotifier.new),
         studentRepositoryProvider.overrideWithValue(studentRepository),
         studentJoinRequestProvider.overrideWithValue(joinRequests),
@@ -220,6 +225,7 @@ Future<void> _pumpRoom(
             ownerName: 'Meera Nair',
           ),
         ),
+        ...extraOverrides,
       ],
       child: MaterialApp.router(routerConfig: goRouter),
     ),
@@ -521,6 +527,130 @@ void main() {
     expect(find.text('Test room'), findsWidgets);
     expect(find.widgetWithText(AppButton, 'Cancel booking'), findsOneWidget);
   });
+
+  testWidgets(
+    'the booking dialog names the owner as payer and rounds the fee',
+    (tester) async {
+      final joinRequests = _FakeJoinRequestRepository();
+      final studentRepository = _FakeStudentRepository();
+      final user = MockUser(uid: 'student-1', email: 'student@example.com');
+
+      await _pumpRoom(
+        tester,
+        joinRequests: joinRequests,
+        studentRepository: studentRepository,
+        user: user,
+        monthlyRent: 9999,
+        extraOverrides: [
+          platformSettingsProvider.overrideWith(
+            (ref) async =>
+                const PlatformSettings(feePercentage: 30, feePayer: 'owner'),
+          ),
+        ],
+      );
+
+      final requestButton = find.widgetWithText(AppButton, 'Request to Book');
+      await tester.ensureVisible(requestButton);
+      await tester.pumpAndSettle();
+      await tester.tap(requestButton);
+      await tester.pumpAndSettle();
+
+      // 9999 * 30% = 2999.7 -> rounded to 3000, exactly like the server.
+      expect(
+        find.textContaining(
+          'The room owner then pays the 30% platform fee (₹3,000)',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('₹2,999'), findsNothing);
+      expect(
+        find.textContaining('You then pay the 30% platform fee'),
+        findsNothing,
+      );
+      expect(find.text('• You confirm the request to proceed'), findsOneWidget);
+      expect(
+        find.textContaining('shauryaprataprai461-2@oksbi'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('the booking dialog names the student as payer when selected', (
+    tester,
+  ) async {
+    final joinRequests = _FakeJoinRequestRepository();
+    final studentRepository = _FakeStudentRepository();
+    final user = MockUser(uid: 'student-1', email: 'student@example.com');
+
+    await _pumpRoom(
+      tester,
+      joinRequests: joinRequests,
+      studentRepository: studentRepository,
+      user: user,
+      monthlyRent: 9999,
+      extraOverrides: [
+        platformSettingsProvider.overrideWith(
+          (ref) async =>
+              const PlatformSettings(feePercentage: 30, feePayer: 'student'),
+        ),
+      ],
+    );
+
+    final requestButton = find.widgetWithText(AppButton, 'Request to Book');
+    await tester.ensureVisible(requestButton);
+    await tester.pumpAndSettle();
+    await tester.tap(requestButton);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('You then pay the 30% platform fee (₹3,000)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('The room owner then pays the 30% platform fee'),
+      findsNothing,
+    );
+    expect(
+      find.textContaining(
+        'Paid once by you after the owner approves and you confirm the request',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('₹2,999'), findsNothing);
+    expect(find.textContaining('shauryaprataprai461-2@oksbi'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+    'an auto-closed request lets the student request the room again',
+    (tester) async {
+      final joinRequests = _FakeJoinRequestRepository();
+      final studentRepository = _FakeStudentRepository()
+        ..requests = [
+          _request(status: JoinRequestStatus.autoClosed).copyWith(
+            autoClosedAt: DateTime(2026, 1, 2),
+            autoCloseReason: 'timeout',
+          ),
+        ];
+      final user = MockUser(uid: 'student-1', email: 'student@example.com');
+
+      await _pumpRoom(
+        tester,
+        joinRequests: joinRequests,
+        studentRepository: studentRepository,
+        user: user,
+      );
+
+      expect(find.widgetWithText(AppButton, 'Request to Book'), findsOneWidget);
+      expect(find.widgetWithText(AppButton, 'Cancel booking'), findsNothing);
+      expect(find.text('You joined this room'), findsNothing);
+    },
+  );
 
   testWidgets('a second request does not produce the error of the server', (
     tester,

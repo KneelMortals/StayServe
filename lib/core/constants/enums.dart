@@ -34,6 +34,11 @@ enum JoinRequestStatus {
   adminReviewed,
   rejected,
   cancelled,
+
+  /// Closed by the server after the owner accepted the request — either
+  /// because the platform fee was not paid within 24 hours, or because
+  /// another student paid for the same room first.
+  autoClosed,
 }
 
 enum InvoiceStatus { pending, paid, overdue, cancelled }
@@ -110,6 +115,7 @@ extension JoinRequestStatusX on JoinRequestStatus {
     JoinRequestStatus.adminReviewed => 'Admin Reviewed',
     JoinRequestStatus.rejected => 'Rejected',
     JoinRequestStatus.cancelled => 'Cancelled',
+    JoinRequestStatus.autoClosed => 'Auto-closed',
   };
 }
 

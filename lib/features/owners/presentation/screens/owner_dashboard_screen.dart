@@ -296,6 +296,13 @@ class _ActivityTile extends StatelessWidget {
         'Waiting for the fee to be submitted and verified',
         Icons.payments_outlined,
       ),
+      JoinRequestStatus.autoClosed => (
+        'Request auto-closed',
+        request.autoCloseReason == 'roomTaken'
+            ? 'Another student booked this room first'
+            : 'The platform fee was not paid within 24 hours',
+        Icons.event_busy_outlined,
+      ),
     };
 
     return ListTile(

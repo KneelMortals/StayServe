@@ -27,6 +27,7 @@ import {
   notify,
   pushToDevice,
 } from './notifications';
+import { areNotificationsEnabled } from './platform';
 import { isValidCurrentOccupancy } from './roomValidation';
 import {
   ROOM_DRAFTS_COLLECTION,
@@ -51,6 +52,30 @@ import { PHONE_VERIFICATION_PROOFS } from './verifiedPhone';
 
 const db = firestore.getFirestore();
 const auth = authSdk.getAuth();
+
+/**
+ * Writes an in-app notification unless the admin switched notifications off
+ * from Admin → Settings.
+ *
+ * The admin callables used to call `notify` directly and ignored the switch.
+ */
+async function notifyUser(
+  userId: string,
+  title: string,
+  body: string,
+  type: string,
+  data: Record<string, string> = {},
+): Promise<void> {
+  try {
+    if (!(await areNotificationsEnabled())) {
+      console.log('Notifications are disabled — skipping notification', type);
+      return;
+    }
+  } catch (error) {
+    console.error('Could not read the notification setting:', error);
+  }
+  await notify(userId, title, body, type, data);
+}
 
 /** The deterministic id of one contact's OTP record. */
 function otpDocumentId(channel: 'email' | 'mobile', identifier: string): string {
@@ -2637,7 +2662,11 @@ export const adminReviewRequest = callableHttps.onCall(async (data, context) => 
         'failed-precondition',
         request.status === 'cancelled'
           ? 'This booking was cancelled'
-          : 'The owner has to approve the request before it can be reviewed',
+          : request.status === 'autoClosed'
+            ? 'This booking was closed automatically'
+            : request.status === 'rejected'
+              ? 'This booking was already declined'
+              : 'The owner has to approve the request before it can be reviewed',
       );
     }
 
@@ -2714,7 +2743,7 @@ export const adminReviewRequest = callableHttps.onCall(async (data, context) => 
   }
 
   // Both sides are told what happened.
-  await notify(
+  await notifyUser(
     String(request.studentId || ''),
     approve ? 'Your booking is confirmed' : 'Your booking was declined',
     approve
@@ -2724,7 +2753,7 @@ export const adminReviewRequest = callableHttps.onCall(async (data, context) => 
     { requestId, roomId: String(request.roomId || '') },
   );
 
-  await notify(
+  await notifyUser(
     String(request.ownerId || ''),
     approve ? 'Booking confirmed' : 'Booking declined',
     approve
@@ -2819,7 +2848,7 @@ export const scheduleUserDeletion = callableHttps.onCall(async (data, context) =
     };
   }
 
-  await notify(
+  await notifyUser(
     uid,
     'Your account will be deleted',
     `Your StayServe account has been scheduled for deletion in ${days} ` +
@@ -3012,7 +3041,7 @@ export const cancelUserDeletion = callableHttps.onCall(async (data, context) => 
 
   const restoredProfile = await userRef.get();
   const accountIsActive = restoredProfile.get('isActive') === true;
-  await notify(
+  await notifyUser(
     uid,
     accountIsActive
       ? 'Your account was restored'

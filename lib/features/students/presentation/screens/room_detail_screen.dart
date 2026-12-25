@@ -151,7 +151,7 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
     // first match is the one that counts.
     for (final request in requests) {
       if (request.roomId != roomId) continue;
-      if (request.isCancelled || request.isRejected) continue;
+      if (request.isClosed) continue;
       return request;
     }
     return null;
@@ -196,8 +196,7 @@ class _RoomDetailContentState extends ConsumerState<_RoomDetailContent> {
         _requestSentRequestId != null &&
         requests.any(
           (request) =>
-              request.requestId == _requestSentRequestId &&
-              (request.isCancelled || request.isRejected),
+              request.requestId == _requestSentRequestId && request.isClosed,
         );
 
     return Scaffold(
@@ -1272,7 +1271,12 @@ class _BookingDialogState extends ConsumerState<_BookingDialog> {
         ref.watch(platformSettingsProvider).valueOrNull ??
         PlatformSettings.fallback;
     final feePercentage = settings.feePercentage;
-    final platformFee = room.monthlyRent * (feePercentage / 100);
+    final ownerPaysFee = settings.ownerPays;
+    // Round the same way the server's commissionFor() does.
+    final platformFee = roundedCommissionAmount(
+      room.monthlyRent,
+      feePercentage,
+    );
 
     // While the request is on its way the dialog must not be dismissed:
     // closing it with the back button or the barrier would leave the
@@ -1321,6 +1325,15 @@ class _BookingDialogState extends ConsumerState<_BookingDialog> {
                 ],
               ),
               const SizedBox(height: AppSpacing.xs),
+              Text(
+                ownerPaysFee
+                    ? 'Paid once by the room owner after you confirm the booking — nothing is charged now.'
+                    : 'Paid once by you after the owner approves and you confirm the request — nothing is charged now.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
               Row(
                 children: [
                   Text('Security Deposit: ', style: theme.textTheme.bodyMedium),
@@ -1354,8 +1367,15 @@ class _BookingDialogState extends ConsumerState<_BookingDialog> {
                       style: theme.textTheme.bodySmall,
                     ),
                     Text(
-                      '• You then pay the ${feePercentage.toStringAsFixed(0)}% platform fee '
-                      '(${AppFormatters.formatCurrency(platformFee)}) via UPI to ${AppConstants.platformUpiName}',
+                      '• You confirm the request to proceed',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    Text(
+                      ownerPaysFee
+                          ? '• The room owner then pays the ${feePercentage.toStringAsFixed(0)}% platform fee '
+                                '(${AppFormatters.formatCurrency(platformFee)}) via UPI to ${AppConstants.platformUpiName}'
+                          : '• You then pay the ${feePercentage.toStringAsFixed(0)}% platform fee '
+                                '(${AppFormatters.formatCurrency(platformFee)}) via UPI to ${AppConstants.platformUpiName}',
                       style: theme.textTheme.bodySmall,
                     ),
                     Text(

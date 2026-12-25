@@ -343,6 +343,9 @@ export {
   notifyUser,
 } from './requests';
 
+// Automatic closure of booking requests whose 24-hour payment window passed.
+export { autoCloseStaleBookingRequests } from './autoClose';
+
 // Participant names and personal student-owner blocks.
 //
 // The peer profile is private, so the server resolves the display names and
@@ -1686,7 +1689,7 @@ export const cleanOldNotifications = functions.pubsub
       // A request that was cancelled or declined is over, and a request
       // that no longer exists at all is over as well.
       // ---------------------------------------------------------------
-      const OVER_STATUSES = ['cancelled', 'rejected'];
+      const OVER_STATUSES = ['cancelled', 'rejected', 'autoClosed'];
       const deletedLocks = await deleteWhereAsync(
         () =>
           db.collection('joinRequestLocks')

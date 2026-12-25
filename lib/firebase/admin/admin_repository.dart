@@ -498,6 +498,16 @@ class AdminRepository {
     });
   }
 
+  /// One join request by id — used by the payments screen to know whether
+  /// the request behind a payment was closed automatically.
+  Future<JoinRequestModel?> getJoinRequest(String requestId) async {
+    final id = requestId.trim();
+    if (id.isEmpty) return null;
+    final doc = await _firestore.collection('joinRequests').doc(id).get();
+    if (!doc.exists) return null;
+    return adminJoinRequestFromDocument(doc.id, doc.data() ?? const {});
+  }
+
   /// The **most recent** booking requests, together with the room and the
   /// student they belong to.
   ///

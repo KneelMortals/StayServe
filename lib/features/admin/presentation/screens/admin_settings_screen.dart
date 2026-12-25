@@ -9,7 +9,8 @@ class AdminSettingsScreen extends ConsumerStatefulWidget {
   const AdminSettingsScreen({super.key});
 
   @override
-  ConsumerState<AdminSettingsScreen> createState() => _AdminSettingsScreenState();
+  ConsumerState<AdminSettingsScreen> createState() =>
+      _AdminSettingsScreenState();
 }
 
 class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
@@ -42,11 +43,21 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
         children: [
           _buildAppearanceSection(context),
           const SizedBox(height: AppSpacing.lg),
-          _buildCommissionSection(context, ref, commissionAsync),
+          _buildCommissionSection(
+            context,
+            ref,
+            commissionAsync,
+            feePayerAsync.valueOrNull ?? 'owner',
+          ),
           const SizedBox(height: AppSpacing.lg),
           _buildFeePayerSection(context, ref, feePayerAsync),
           const SizedBox(height: AppSpacing.lg),
-          _buildPlatformSection(context, ref, maintenanceAsync, notificationsAsync),
+          _buildPlatformSection(
+            context,
+            ref,
+            maintenanceAsync,
+            notificationsAsync,
+          ),
           const SizedBox(height: AppSpacing.lg),
           _buildMaintenanceSection(context, ref),
         ],
@@ -95,7 +106,12 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
     );
   }
 
-  Widget _buildCommissionSection(BuildContext context, WidgetRef ref, AsyncValue<double> commissionAsync) {
+  Widget _buildCommissionSection(
+    BuildContext context,
+    WidgetRef ref,
+    AsyncValue<double> commissionAsync,
+    String feePayer,
+  ) {
     final theme = Theme.of(context);
 
     // The value that is really in the database.
@@ -112,8 +128,14 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
             _buildHeading(context, Icons.percent, 'Commission Settings'),
             const SizedBox(height: AppSpacing.md),
             Text(
-              'Set the commission percentage charged to owners when a student successfully joins a room.',
-              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              'Set the commission percentage charged once, on the first '
+              'payment of a booking, when a student joins a room. It is paid '
+              'by the room owner or the student — whichever is selected '
+              'below — and the booking is activated after the admin verifies '
+              'the payment.',
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: AppSpacing.lg),
             commissionAsync.when(
@@ -131,7 +153,7 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
-            _buildCommissionExamples(context, current),
+            _buildCommissionExamples(context, current, feePayer),
             const SizedBox(height: AppSpacing.lg),
             AppButton(
               label: 'Save Commission Settings',
@@ -160,10 +182,11 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
   /// Who settles the platform fee.
   ///
   /// The cut is taken **once**, on the first payment of a booking. When the
-  /// owner pays it, the owner is notified when a student books a room and
-  /// settles the fee on the platform's own UPI — the owner never has to
-  /// upload a UPI of their own. When the student pays it, the student pays
-  /// the fee when they confirm the booking.
+  /// owner pays it, the owner is notified after the student confirms the
+  /// booking and settles the fee on the platform's own UPI for admin
+  /// verification — the owner never has to upload a UPI of their own. When
+  /// the student pays it, the student pays after the owner accepts and the
+  /// student confirms the booking.
   Widget _buildFeePayerSection(
     BuildContext context,
     WidgetRef ref,
@@ -186,7 +209,9 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
             const SizedBox(height: AppSpacing.md),
             Text(
               'The platform fee is taken only once — on the first payment of a '
-              'booking. After that the rent is settled directly between the '
+              'booking, after the owner accepts the request and the student '
+              'confirms it. The room is activated once the admin verifies the '
+              'payment. After that the rent is settled directly between the '
               'student and the room owner.',
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
@@ -231,11 +256,13 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
             const SizedBox(height: AppSpacing.sm),
             Text(
               payer == 'owner'
-                  ? 'The room owner is notified when a student books a room '
-                      'and pays the fee to ${AppConstants.platformUpiVpa}. '
-                      'No UPI has to be uploaded by the owner.'
-                  : 'The student pays the fee to ${AppConstants.platformUpiVpa} '
-                      'when they confirm the booking.',
+                  ? 'The room owner is notified when the student confirms a '
+                        'booking and pays the fee to '
+                        '${AppConstants.platformUpiVpa} for admin verification. '
+                        'No UPI has to be uploaded by the owner.'
+                  : 'After the owner accepts and the student confirms the '
+                        'booking, the student pays the fee to '
+                        '${AppConstants.platformUpiVpa} for admin verification.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -273,7 +300,9 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
                   if (!context.mounted) return;
                   if (context.showErrorIfAny(error)) return;
                   context.showSuccessSnackBar(
-                    value ? 'Maintenance mode is on' : 'Maintenance mode is off',
+                    value
+                        ? 'Maintenance mode is on'
+                        : 'Maintenance mode is off',
                   );
                 },
               ),
@@ -359,7 +388,11 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
   ///
   /// The buttons used to be empty `onPressed: () {}` handlers — they looked
   /// like they worked but did nothing at all.
-  Future<void> _runTask(BuildContext context, WidgetRef ref, String task) async {
+  Future<void> _runTask(
+    BuildContext context,
+    WidgetRef ref,
+    String task,
+  ) async {
     final error = await ref
         .read(adminControllerProvider.notifier)
         .runMaintenanceTask(task);
@@ -368,44 +401,59 @@ class _AdminSettingsScreenState extends ConsumerState<AdminSettingsScreen> {
     context.showSuccessSnackBar('Done');
   }
 
-  Widget _buildCommissionExamples(BuildContext context, double commissionPercent) {
+  Widget _buildCommissionExamples(
+    BuildContext context,
+    double commissionPercent,
+    String feePayer,
+  ) {
     final theme = Theme.of(context);
-    final percent = commissionPercent.toInt();
+    final percent = commissionPercent.round();
     final rents = [5000, 10000, 15000, 20000, 25000];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Commission Examples (at $percent%):', style: theme.textTheme.labelLarge),
+        Text(
+          'Commission Examples (at $percent%):',
+          style: theme.textTheme.labelLarge,
+        ),
         const SizedBox(height: AppSpacing.sm),
         Wrap(
           spacing: AppSpacing.md,
           runSpacing: AppSpacing.sm,
           children: rents.map((rent) {
-            final commission = rent * percent / 100;
+            // Rounded like the server's commissionFor(), never truncated.
+            final commission = roundedCommissionAmount(
+              rent.toDouble(),
+              commissionPercent,
+            ).round();
             return Container(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: AppSpacing.sm,
+              ),
               decoration: BoxDecoration(
                 color: theme.colorScheme.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(AppBorderRadius.md),
               ),
               child: Text(
-                '₹${_formatNumber(rent)} → ₹${_formatNumber(commission.toInt())}',
+                '${AppFormatters.formatCurrency(rent.toDouble())} → '
+                '${AppFormatters.formatCurrency(commission.toDouble())}',
                 style: theme.textTheme.labelMedium,
               ),
             );
           }).toList(),
         ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'The ${feePayer == 'owner' ? 'room owner' : 'student'} pays this '
+          'amount once per booking, when the platform fee is submitted after '
+          'the student confirms.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
       ],
     );
-  }
-
-  String _formatNumber(int number) {
-    if (number >= 100000) {
-      return '${(number / 100000).toStringAsFixed(1)}L';
-    } else if (number >= 1000) {
-      return '${(number / 1000).toStringAsFixed(1)}K';
-    }
-    return number.toString();
   }
 }
 

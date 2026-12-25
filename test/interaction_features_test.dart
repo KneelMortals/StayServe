@@ -933,6 +933,168 @@ void main() {
     });
   });
 
+  group('auto-closed booking requests', () {
+    testWidgets('a student sees why the request was closed and no actions', (
+      tester,
+    ) async {
+      final repository = _MutableConversationRepository(
+        peerId: 'owner-1',
+        peerName: 'Meera Nair',
+        peerRole: 'owner',
+        roomTitle: 'Garden Flat',
+      );
+      final request = _request(
+        status: JoinRequestStatus.autoClosed,
+        autoCloseReason: 'roomTaken',
+        advancePaymentStatus: PaymentStatus.submitted,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentUserProvider.overrideWithValue(
+              MockUser(uid: 'student-1', email: 'student@example.test'),
+            ),
+            conversationRepositoryProvider.overrideWithValue(repository),
+            student.myJoinRequestsProvider.overrideWith(
+              (ref) => Stream.value([request]),
+            ),
+          ],
+          child: const MaterialApp(home: StudentRequestsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Auto-closed'), findsOneWidget);
+      expect(find.text('Booking closed — room taken'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Another student paid for and booked this room first',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'A payment you submitted is awaiting rejection by the admin.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('No further payment is due'), findsOneWidget);
+      expect(find.widgetWithText(AppButton, 'Confirm Request'), findsNothing);
+      expect(find.widgetWithText(AppButton, 'Pay Platform Fee'), findsNothing);
+      expect(find.widgetWithText(AppButton, 'Pay Again'), findsNothing);
+      expect(find.widgetWithText(AppButton, 'Cancel'), findsNothing);
+    });
+
+    testWidgets(
+      'a student sees the timeout reason for an auto-closed request',
+      (tester) async {
+        final repository = _MutableConversationRepository(
+          peerId: 'owner-1',
+          peerName: 'Meera Nair',
+          peerRole: 'owner',
+          roomTitle: 'Garden Flat',
+        );
+        final request = _request(
+          status: JoinRequestStatus.autoClosed,
+          autoCloseReason: 'timeout',
+        );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              currentUserProvider.overrideWithValue(
+                MockUser(uid: 'student-1', email: 'student@example.test'),
+              ),
+              conversationRepositoryProvider.overrideWithValue(repository),
+              student.myJoinRequestsProvider.overrideWith(
+                (ref) => Stream.value([request]),
+              ),
+            ],
+            child: const MaterialApp(home: StudentRequestsScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.text('Booking closed — payment window expired'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining(
+            'The platform fee was not paid within 24 hours of owner acceptance',
+          ),
+          findsOneWidget,
+        );
+        expect(find.widgetWithText(AppButton, 'Cancel'), findsNothing);
+      },
+    );
+
+    testWidgets('an owner sees why an accepted request auto-closed', (
+      tester,
+    ) async {
+      final repository = _MutableConversationRepository(
+        peerId: 'student-1',
+        peerName: 'Arjun Shah',
+        peerRole: 'student',
+        roomTitle: 'Sunset Studio',
+      );
+      final request = _request(
+        status: JoinRequestStatus.autoClosed,
+        autoCloseReason: 'timeout',
+        advancePaymentStatus: PaymentStatus.submitted,
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            currentUserProvider.overrideWithValue(
+              MockUser(uid: 'owner-1', email: 'owner@example.test'),
+            ),
+            conversationRepositoryProvider.overrideWithValue(repository),
+            owner_repository.ownerRepositoryProvider.overrideWithValue(
+              FakeOwnerRepository(),
+            ),
+            owner.myJoinRequestsProvider.overrideWith(
+              (ref) => Stream.value([request]),
+            ),
+          ],
+          child: const MaterialApp(home: OwnerRequestsScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('All Requests'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Auto-closed'), findsOneWidget);
+      expect(
+        find.text('Request auto-closed — payment window expired'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'not paid within 24 hours of your acceptance, so this request was '
+          'closed automatically',
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining(
+          'A payment submitted before closure will be rejected by the admin.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Pay platform fee'), findsNothing);
+      expect(find.text('Payment details'), findsNothing);
+      expect(find.text('Hold to cancel the request'), findsNothing);
+      expect(find.text('Approve'), findsNothing);
+      expect(
+        find.widgetWithText(AppButton, 'Hold to cancel the request'),
+        findsNothing,
+      );
+    });
+  });
+
   test('malformed interaction responses fail closed', () {
     expect(
       () => ConversationInteractionDetails.fromJson({
@@ -1028,6 +1190,8 @@ JoinRequestModel _request({
   String roomTitle = 'Garden Flat',
   JoinRequestStatus status = JoinRequestStatus.pending,
   String platformFeePayer = 'owner',
+  String? autoCloseReason,
+  PaymentStatus? advancePaymentStatus,
 }) {
   return JoinRequestModel(
     requestId: 'request-1',
@@ -1043,6 +1207,11 @@ JoinRequestModel _request({
     monthlyRentAtJoin: 5000,
     commissionPercentageAtJoin: 30,
     platformFeePayer: platformFeePayer,
+    autoCloseReason: autoCloseReason,
+    autoClosedAt: status == JoinRequestStatus.autoClosed
+        ? DateTime(2026, 1, 2)
+        : null,
+    advancePaymentStatus: advancePaymentStatus,
   );
 }
 

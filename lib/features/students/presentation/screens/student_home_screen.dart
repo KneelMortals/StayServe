@@ -21,7 +21,7 @@ class StudentHomeScreen extends ConsumerWidget {
     // The number of requests that still need something from the student.
     // A request is "open" until it was rejected or cancelled.
     final openRequests = (requestsAsync.valueOrNull ?? const [])
-        .where((request) => !request.isRejected && !request.isCancelled)
+        .where((request) => !request.isClosed)
         .length;
 
     return Scaffold(
