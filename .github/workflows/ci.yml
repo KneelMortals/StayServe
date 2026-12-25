@@ -312,7 +312,14 @@ jobs:
         run: tools/run_gradle_command_with_retry.sh ./android/gradlew -p android :app:lintDebug
 
   ios:
-    runs-on: macos-latest
+    # GitHub's hosted arm64 macOS pool (macos-latest = macOS 26 arm64) has
+    # been capacity-constrained since November 2026: queued jobs can be
+    # cancelled after 15 minutes with "The job was not acquired by Runner of
+    # type hosted even after multiple attempts" without running a single step.
+    # macos-26-intel is a separate Intel x64 pool (same macOS 26 / Xcode 26
+    # image, free for public repositories), so the unsigned iOS build lands
+    # reliably. Revisit once the arm64 pool has capacity again.
+    runs-on: macos-26-intel
     timeout-minutes: 45
 
     steps:
